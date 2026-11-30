@@ -6,6 +6,7 @@ import { uid, now } from '@/lib/id';
 import { events } from '@/lib/events';
 import { AppError, httpError } from '@/lib/errors';
 import { extname } from '../file-manager/paths';
+import { transport } from '@/providers/transport';
 
 interface Row {
   id: string; kind: string; name: string; path: string; mime: string; size_bytes: number; chat_id: string | null;
@@ -87,7 +88,7 @@ export const assets = {
       const st = await Files.appStat({ path });
       return this.insert(id, path, st.size, { ...a, mime, kind });
     }
-    const r = await Http.request({ url, auth, responseType: 'base64', timeoutMs: 600_000 });
+    const r = await transport().request({ url, auth, responseType: 'base64', timeoutMs: 600_000 });
     if (r.status < 200 || r.status >= 300) throw httpError(r.status, r.body, 'Download');
     const { size } = await Files.appWriteBase64({ path, base64: r.body });
     return this.insert(id, path, size, { ...a, mime, kind });

@@ -172,7 +172,7 @@ public class ZinoFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDeleg
         runAsync(call) {
             let fid = try call.requireString("folderId")
             let u = try self.target(fid, call.getString("path") ?? "")
-            return ["entry": self.fm.fileExists(atPath: u.path) ? self.entry(fid, u) : NSNull()]
+            return ["entry": self.fm.fileExists(atPath: u.path) ? self.entry(fid, u) as Any : NSNull() as Any]
         }
     }
 

@@ -65,7 +65,7 @@ public class ZinoLlamaPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func status(_ call: CAPPluginCall) {
         queue.async {
             #if canImport(llama)
-            call.resolve(["loadedModelId": self.loadedModelId ?? NSNull(), "contextLength": self.runtime?.nCtx ?? 0, "generating": self.generating])
+            call.resolve(["loadedModelId": self.loadedModelId.map { $0 as Any } ?? NSNull(), "contextLength": self.runtime?.nCtx ?? 0, "generating": self.generating])
             #else
             call.resolve(["loadedModelId": NSNull(), "contextLength": 0, "generating": false])
             #endif

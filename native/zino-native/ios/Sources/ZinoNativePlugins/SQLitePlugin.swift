@@ -54,7 +54,7 @@ public class ZinoSQLitePlugin: CAPPlugin, CAPBridgedPlugin {
             switch p {
             case is NSNull: rc = sqlite3_bind_null(stmt, idx)
             case let n as NSNumber:
-                if CFNumberIsFloatType(n) { rc = sqlite3_bind_double(stmt, idx, n.doubleValue) }
+                if CFNumberIsFloatType(n as CFNumber) { rc = sqlite3_bind_double(stmt, idx, n.doubleValue) }
                 else { rc = sqlite3_bind_int64(stmt, idx, n.int64Value) }
             case let s as String: rc = sqlite3_bind_text(stmt, idx, s, -1, SQLITE_TRANSIENT)
             default: rc = sqlite3_bind_text(stmt, idx, "\(p)", -1, SQLITE_TRANSIENT)
