@@ -16,9 +16,9 @@ No benchmark numbers or device measurements are claimed here. The app measures t
 | Auto mode (never online/paid without permission) | Implemented · Tested | |
 | Effort levels (offline + online, global/offline/online/studio/model/chat) | Implemented · Tested (mapping) | Only parameters each API really supports are sent. |
 | SmartContextEngine: adaptive batches, verification, originals preserved, recall, compaction 85–90%, multi-level, memory, dashboard | Implemented · Tested | Exact token counts with a loaded GGUF; otherwise labelled “estimated”. |
-| Offline chat (llama.cpp + Metal), GGUF inspect, load/unload, streaming, cancel, benchmark, tool calls | Implemented · Native compile in CI · Not verified on device | Real speed and memory depend on the model; measure with Benchmark. |
+| Offline chat (llama.cpp + Metal), GGUF inspect, load/unload, streaming, cancel, benchmark, tool calls | Implemented · Compiles for device and simulator in CI · Not verified on device | Real speed and memory depend on the model; measure with Benchmark. |
 | Model catalog, Files import, URL download, pause/resume/retry/cancel, size + SHA-256 verification, licences | Implemented · Not verified on device | |
-| Offline image (Core ML Stable Diffusion txt2img/img2img) | Implemented · Native compile in CI · Not verified on device | |
+| Offline image (Core ML Stable Diffusion txt2img/img2img) | Implemented · Compiles for device and simulator in CI · Not verified on device | |
 | Offline 3D / video generation | Experimental (inspect only) | No runnable iPadOS runtime for these models exists today. Packages are inspected and labelled honestly; use online providers. |
 | Online image: OpenAI, Gemini/Imagen, Stability, compatible | Implemented · Needs config | |
 | Online 3D: Meshy (text/image/refine/retexture), Tripo (text/image/retexture) | Implemented · Tested (mocked e2e + runner test) · Needs config | |
@@ -33,4 +33,4 @@ No benchmark numbers or device measurements are claimed here. The app measures t
 | Plugins: declarative manifests, GitHub & Cloudflare built-ins, remote MCP (Streamable HTTP) | Implemented · Tested (manifests) · Needs config | MCP was not tested against a live server here. |
 | Unified Assets library (search/sort/filter/preview/rename/delete/export/versions/source chat/metadata) | Implemented · Tested (e2e) | |
 | RAM / thermal / pressure monitoring, idle unload, one-heavy-model, thermal queue pause, cache clearing | Implemented · Not verified on device | |
-| GitHub Actions: web checks, simulator build, unsigned IPA, signed IPA with secrets | Implemented · see the latest run | The signed IPA needs your Apple signing secrets. |
+| GitHub Actions: web checks, simulator build, unsigned IPA, signed IPA with secrets | Implemented · Tested in CI | Run [46463868441](https://github.com/HaMaD-Know/ZinoAgent/actions/runs/46463868441): web job ✅, llama.xcframework (b12020, Metal) built and cached ✅, all 10 native plugins registered ✅, Swift packages resolved ✅, **iOS Simulator build succeeded** ✅, **unsigned device archive + IPA** ✅ (5.6 MB). The signed IPA was skipped because no signing secrets are configured. |
