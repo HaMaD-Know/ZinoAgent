@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "cap:sync": "cap sync ios",
-    "ios:patch": "ruby scripts/patch-ios-project.rb"
+    "ios:patch": "ruby scripts/patch-ios-project.rb",
+    "e2e": "node tests/e2e/agent-3d.e2e.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^8.6.3",
@@ -19,6 +20,7 @@
     "@capacitor/network": "^8.0.1",
     "@capacitor/share": "^8.0.3",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "buffer": "^6.0.3",
     "isomorphic-git": "^1.44.19",
     "lucide-react": "^1.84.0",
     "react": "^19.3.1",

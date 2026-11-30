@@ -93,7 +93,16 @@ export async function modelOptions(category: Category): Promise<ModelOption[]> {
 }
 
 export async function findOption(category: Category, ref: ModelRef): Promise<ModelOption | null> {
-  return (await modelOptions(category)).find((o) => o.ref.source === ref.source && o.ref.providerId === ref.providerId && o.ref.modelId === ref.modelId) ?? null;
+  const match = (list: ModelOption[]) => list.find((o) => o.ref.source === ref.source && o.ref.providerId === ref.providerId && o.ref.modelId === ref.modelId) ?? null;
+  const found = match(await modelOptions(category));
+  if (found || ref.source !== 'online') return found;
+  // The provider's model list may not have been fetched yet — fetch once, then retry.
+  try {
+    await providers.refreshModels(ref.providerId);
+  } catch {
+    return null;
+  }
+  return match(await modelOptions(category));
 }
 
 export interface AutoChoice {

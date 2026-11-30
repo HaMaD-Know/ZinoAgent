@@ -100,9 +100,9 @@ function materialsOf(o: THREE.Object3D): THREE.Material[] {
   return m ? (Array.isArray(m) ? m : [m]) : [];
 }
 
-function changed(doc: SceneDoc) {
+function changed(doc: SceneDoc, dirty = true) {
   doc.revision++;
-  doc.dirty = true;
+  doc.dirty = dirty;
   useScenes.setState((s) => ({ docs: { ...s.docs, [doc.chatId]: { ...doc } } }));
   events.emit('scene:changed', { chatId: doc.chatId });
 }
@@ -405,9 +405,7 @@ export const scenes = {
     });
     doc.assetId = a.id;
     doc.assetName = a.name;
-    doc.dirty = false;
-    changed(doc);
-    doc.dirty = false;
+    changed(doc, false);
     return a;
   },
 };

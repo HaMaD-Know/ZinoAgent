@@ -1,4 +1,4 @@
-import git from 'isomorphic-git';
+import '@/polyfills';
 import { Files, Http } from '@/native';
 import { AppError } from '@/lib/errors';
 import { dirname, normalizeRel } from '../file-manager/paths';
@@ -123,6 +123,7 @@ export function gitHttp(keyId?: string | null) {
 }
 
 export async function runGit(folderId: string, cwd: string, args: string[], keyId: string | null, author: { name: string; email: string }): Promise<string> {
+  const git = (await import('isomorphic-git')).default;
   const fs = folderFs(folderId);
   const dir = '/' + cwd;
   const http = gitHttp(keyId);
