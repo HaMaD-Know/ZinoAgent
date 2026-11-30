@@ -30,3 +30,15 @@ Desktop.ini
 # SwiftPM / IDE
 .swiftpm/
 .vscode/
+
+# Web / Node
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+# Capacitor generated
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+ios/DerivedData/
