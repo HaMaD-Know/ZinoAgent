@@ -109,7 +109,8 @@ export interface ChatSettings {
   effort?: EffortLevel;
   systemPrompt?: string;
   enabledSkills?: string[];
-  enabledPlugins?: string[];
+  /** Plugins/MCP servers switched off for this chat (all enabled plugins are on by default). */
+  disabledPlugins?: string[];
   dock?: DockState;
   allowOnlineFileContent?: boolean;
 }

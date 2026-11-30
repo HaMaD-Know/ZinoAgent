@@ -35,7 +35,9 @@ export type EffortSupport =
   | { kind: 'anthropic_effort'; levels: string[]; adaptiveThinking: boolean }
   | { kind: 'anthropic_budget' }
   | { kind: 'gemini_budget'; min: number; max: number; canDisable: boolean }
-  | { kind: 'gemini_level'; levels: string[] };
+  | { kind: 'gemini_level'; levels: string[] }
+  /** Offline llama.cpp: effort maps to token budget, sampling, retrieval depth and verification passes. */
+  | { kind: 'local' };
 
 export interface ProviderModelInfo {
   id: string;

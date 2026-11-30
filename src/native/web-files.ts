@@ -196,6 +196,12 @@ export class WebFiles extends WebPlugin implements ZinoFilesPlugin {
   async trash(o: { folderId: string; path: string }) {
     return { trashPath: this.fsFor(o.folderId).trash(o.path) };
   }
+  async deleteGitInternal(o: { folderId: string; path: string }) {
+    const p = normalizeRel(o.path);
+    if (!p.split('/').includes('.git')) throw new AppError('permissionDenied', 'Only git internals can be deleted permanently.');
+    const fs = this.fsFor(o.folderId);
+    for (const k of [...fs.nodes.keys()]) if (k === p || k.startsWith(p + '/')) fs.nodes.delete(k);
+  }
   async sha256(o: { folderId: string; path: string }) {
     const d = this.fsFor(o.folderId).read(o.path);
     const h = await crypto.subtle.digest('SHA-256', d as BufferSource);
@@ -212,11 +218,115 @@ export class WebFiles extends WebPlugin implements ZinoFilesPlugin {
     throw new AppError('nativeUnavailable', 'Sharing requires the iPad build.');
   }
   async appInfo() {
-    const est = (await navigator.storage?.estimate?.()) ?? {};
-    return { dataDir: 'web', freeBytes: (est.quota ?? 0) - (est.usage ?? 0), totalBytes: est.quota ?? 0 };
+    const est = (await navigator.storage?.estimate?.().catch(() => ({}))) ?? {};
+    const e = est as StorageEstimate;
+    return { dataDir: 'web', freeBytes: (e.quota ?? 0) - (e.usage ?? 0), totalBytes: e.quota ?? 0 };
   }
-  async appDirSize() {
-    return { bytes: 0 };
+  async appDirSize(o: { path: string }) {
+    let bytes = 0;
+    for (const [k, v] of await appStore.entries()) if (k === o.path || k.startsWith(o.path + '/')) bytes += v.length;
+    return { bytes };
   }
-  async appDelete() {}
+  async appDelete(o: { path: string }) {
+    for (const [k] of await appStore.entries()) if (k === o.path || k.startsWith(o.path + '/')) await appStore.del(k);
+  }
+  async appWriteBase64(o: { path: string; base64: string }) {
+    const d = unb64(o.base64);
+    await appStore.put(normalizeRel(o.path), d);
+    return { size: d.length };
+  }
+  async appReadBase64(o: { path: string }) {
+    const d = await appStore.get(normalizeRel(o.path));
+    if (!d) throw new AppError('notFound', `App file ${o.path} not found.`);
+    return { base64: b64(d) };
+  }
+  async appWriteText(o: { path: string; text: string }) {
+    const d = enc.encode(o.text);
+    await appStore.put(normalizeRel(o.path), d);
+    return { size: d.length };
+  }
+  async appReadText(o: { path: string }) {
+    const d = await appStore.get(normalizeRel(o.path));
+    if (!d) throw new AppError('notFound', `App file ${o.path} not found.`);
+    return { text: dec.decode(d) };
+  }
+  async appStat(o: { path: string }) {
+    const d = await appStore.get(normalizeRel(o.path));
+    return { exists: !!d, size: d?.length ?? 0, isDir: false };
+  }
+  async appCopy(o: { from: string; to: string }) {
+    const d = await appStore.get(normalizeRel(o.from));
+    if (!d) throw new AppError('notFound', `App file ${o.from} not found.`);
+    await appStore.put(normalizeRel(o.to), d.slice());
+  }
+  async appFileUrl(o: { path: string }) {
+    const d = await appStore.get(normalizeRel(o.path));
+    if (!d) throw new AppError('notFound', `App file ${o.path} not found.`);
+    return { url: URL.createObjectURL(new Blob([d as BlobPart], { type: mimeFor(o.path) })) };
+  }
+  async importFromFolder(o: { folderId: string; path: string; destPath: string }) {
+    const d = this.fsFor(o.folderId).read(o.path);
+    await appStore.put(normalizeRel(o.destPath), d.slice());
+    return { size: d.length };
+  }
+  async exportToFolder(o: { path: string; folderId: string; destPath: string }) {
+    const d = await appStore.get(normalizeRel(o.path));
+    if (!d) throw new AppError('notFound', `App file ${o.path} not found.`);
+    const fs = this.fsFor(o.folderId);
+    const dir = dirname(normalizeRel(o.destPath));
+    const name = basename(o.destPath);
+    let target = normalizeRel(o.destPath);
+    for (let i = 2; fs.stat(target); i++) target = (dir ? dir + '/' : '') + name.replace(/(\.[^.]+)?$/, ` (${i})$1`);
+    fs.write(target, d, true);
+    return { path: target };
+  }
 }
+
+function mimeFor(p: string): string {
+  const e = p.split('.').pop()?.toLowerCase() ?? '';
+  return (
+    { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', glb: 'model/gltf-binary', gltf: 'model/gltf+json', mp4: 'video/mp4', mov: 'video/quicktime', obj: 'text/plain', json: 'application/json' } as Record<string, string>
+  )[e] ?? 'application/octet-stream';
+}
+
+/** IndexedDB-backed app storage for the web preview (falls back to memory in tests). */
+const appStore = (() => {
+  const mem = new Map<string, Uint8Array>();
+  const hasIdb = typeof indexedDB !== 'undefined';
+  let dbp: Promise<IDBDatabase> | null = null;
+  const open = () =>
+    (dbp ??= new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open('zinoagent-files', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('f');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+  const tx = async <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
+    const d = await open();
+    return new Promise((res, rej) => {
+      const r = f(d.transaction('f', mode).objectStore('f'));
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+  };
+  return {
+    async put(k: string, v: Uint8Array) {
+      if (!hasIdb) return void mem.set(k, v);
+      await tx('readwrite', (s) => s.put(v, k));
+    },
+    async get(k: string): Promise<Uint8Array | undefined> {
+      if (!hasIdb) return mem.get(k);
+      return tx('readonly', (s) => s.get(k) as IDBRequest<Uint8Array | undefined>);
+    },
+    async del(k: string) {
+      if (!hasIdb) return void mem.delete(k);
+      await tx('readwrite', (s) => s.delete(k));
+    },
+    async entries(): Promise<[string, Uint8Array][]> {
+      if (!hasIdb) return [...mem.entries()];
+      const keys = (await tx('readonly', (s) => s.getAllKeys())) as string[];
+      const vals = (await tx('readonly', (s) => s.getAll())) as Uint8Array[];
+      return keys.map((k, i) => [k, vals[i]]);
+    },
+  };
+})();

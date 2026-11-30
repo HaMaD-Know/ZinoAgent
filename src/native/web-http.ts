@@ -21,7 +21,9 @@ export function buildFetchInit(o: HttpRequest, signal?: AbortSignal): { url: str
   if (o.auth) {
     const secret = webSecretStore.get(o.auth.keyId);
     if (!secret) throw new AppError('invalidApiKey', 'No API key stored for this provider in this session.');
-    if (o.auth.queryParam) {
+    if (o.auth.basicUser != null) {
+      headers['Authorization'] = 'Basic ' + btoa(`${o.auth.basicUser}:${secret}`);
+    } else if (o.auth.queryParam) {
       const u = new URL(url);
       u.searchParams.set(o.auth.queryParam, secret);
       url = u.toString();
@@ -29,7 +31,7 @@ export function buildFetchInit(o: HttpRequest, signal?: AbortSignal): { url: str
       headers[o.auth.header ?? 'Authorization'] = (o.auth.prefix ?? '') + secret;
     }
   }
-  let body: BodyInit | undefined = o.body;
+  let body: BodyInit | undefined = o.bodyBase64 != null ? (bytesFromBase64(o.bodyBase64) as BlobPart as BodyInit) : o.body;
   if (o.multipart) {
     const fd = new FormData();
     for (const p of o.multipart) {
@@ -75,6 +77,9 @@ export class WebHttp extends WebPlugin implements ZinoHTTPPlugin {
     void (async () => {
       try {
         const res = await fetch(url, init);
+        const hdrs: Record<string, string> = {};
+        res.headers.forEach((v, k) => (hdrs[k.toLowerCase()] = v));
+        this.notifyListeners('response', { streamId: o.streamId, status: res.status, headers: hdrs });
         if (!res.ok || !res.body) {
           const body = await res.text();
           this.notifyListeners('end', { streamId: o.streamId, status: res.status, body });

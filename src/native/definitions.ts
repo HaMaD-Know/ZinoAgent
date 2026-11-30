@@ -27,6 +27,8 @@ export interface HttpAuth {
   prefix?: string;
   /** Put the key in this URL query parameter instead of a header (e.g. Gemini `key`). */
   queryParam?: string;
+  /** Send HTTP Basic auth `basicUser:secret` (git over HTTPS). */
+  basicUser?: string;
 }
 
 export interface MultipartPart {
@@ -43,6 +45,8 @@ export interface HttpRequest {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   headers?: Record<string, string>;
   body?: string;
+  /** Binary request body (base64). */
+  bodyBase64?: string;
   multipart?: MultipartPart[];
   auth?: HttpAuth;
   /** 'text' (default), 'base64' for binary, or 'file' to save to `saveToPath` (app data relative). */
@@ -65,6 +69,11 @@ export interface ZinoHTTPPlugin {
   stream(o: HttpRequest & { streamId: string }): Promise<void>;
   cancel(o: { streamId: string }): Promise<void>;
   addListener(e: 'chunk', f: (d: { streamId: string; data: string }) => void): Promise<PluginListenerHandle>;
+  /** Emitted once when response headers arrive (before any chunk). */
+  addListener(
+    e: 'response',
+    f: (d: { streamId: string; status: number; headers: Record<string, string> }) => void,
+  ): Promise<PluginListenerHandle>;
   addListener(
     e: 'end',
     f: (d: { streamId: string; status: number; error?: string; body?: string }) => void,
@@ -101,6 +110,8 @@ export interface ZinoFilesPlugin {
   copy(o: { folderId: string; from: string; to: string }): Promise<void>;
   /** Moves into `<root>/.zino_trash/<stamp>/...` and returns the trash path. Never deletes permanently. */
   trash(o: { folderId: string; path: string }): Promise<{ trashPath: string }>;
+  /** Permanent delete, natively restricted to paths inside a `.git` directory (git internals). */
+  deleteGitInternal(o: { folderId: string; path: string }): Promise<void>;
   sha256(o: { folderId: string; path: string }): Promise<{ hash: string }>;
   /** Absolute file URL usable by the browser plugin / convertFileSrc. */
   resolveUrl(o: { folderId: string; path: string }): Promise<{ url: string }>;
@@ -110,10 +121,25 @@ export interface ZinoFilesPlugin {
   }>;
   /** Present the share/export sheet for an app-storage file. */
   exportFile(o: { path: string }): Promise<void>;
-  /** App storage helpers (paths relative to the app data directory). */
+  /**
+   * App-private storage (Library/Application Support/ZinoAgent, excluded from iCloud backup).
+   * All paths are relative to that root and validated natively.
+   */
   appInfo(): Promise<{ dataDir: string; freeBytes: number; totalBytes: number }>;
   appDirSize(o: { path: string }): Promise<{ bytes: number }>;
   appDelete(o: { path: string }): Promise<void>;
+  appWriteBase64(o: { path: string; base64: string }): Promise<{ size: number }>;
+  appReadBase64(o: { path: string }): Promise<{ base64: string }>;
+  appWriteText(o: { path: string; text: string }): Promise<{ size: number }>;
+  appReadText(o: { path: string }): Promise<{ text: string }>;
+  appStat(o: { path: string }): Promise<{ exists: boolean; size: number; isDir: boolean }>;
+  appCopy(o: { from: string; to: string }): Promise<void>;
+  /** Absolute file:// URL (pass through Capacitor.convertFileSrc to display in the web view). */
+  appFileUrl(o: { path: string }): Promise<{ url: string }>;
+  /** Copies a file from an authorised folder into app storage. */
+  importFromFolder(o: { folderId: string; path: string; destPath: string }): Promise<{ size: number }>;
+  /** Copies an app-storage file into an authorised folder (export), never overwriting. */
+  exportToFolder(o: { path: string; folderId: string; destPath: string }): Promise<{ path: string }>;
 }
 
 export interface GgufInfo {

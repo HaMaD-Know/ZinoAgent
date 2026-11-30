@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@capacitor/core": "^8.6.3",
-    "@capacitor/filesystem": "^8.1.6",
     "@capacitor/ios": "^8.6.3",
     "@capacitor/network": "^8.0.1",
     "@capacitor/share": "^8.0.3",
