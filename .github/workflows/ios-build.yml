@@ -24,7 +24,8 @@ on:
 
 concurrency:
   group: zinoagent-ios-${{ github.ref }}
-  cancel-in-progress: true
+  # Queue instead of cancel so an in-progress llama.cpp build can finish and populate the cache.
+  cancel-in-progress: false
 
 permissions:
   contents: read
