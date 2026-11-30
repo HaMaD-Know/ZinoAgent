@@ -1,33 +1,26 @@
-name: ZinoAgent 2.0 iOS Build & IPA Pipeline
+name: ZinoAgent iOS Build & IPA
 
-# Builds, tests, archives, and exports ZinoAgent 2.0 on GitHub Actions macOS runners
-# so the project can be developed without owning a Mac.
+# Builds ZinoAgent (Capacitor + React + native Swift plugins) on GitHub's macOS runners so the
+# app can be developed on Windows without a Mac.
 #
-# Build modes (workflow_dispatch):
-#   all               - Simulator build + Unit/Integration tests + unsigned device IPA + signed IPA (if secrets present)
-#   simulator         - Unsigned iOS Simulator .app (compile check)
-#   test              - Build and execute Unit + Integration tests on an iPad Simulator
-#   unsigned-device   - Unsigned iPadOS/iOS .ipa (NOT directly installable without re-signing via Sideloadly/AltStore)
-#   development-ipa   - Signed Development .ipa (requires signing secrets)
-#   distribution-ipa  - Signed Ad-Hoc / App Store .ipa (requires signing secrets)
+# Modes (Actions → ZinoAgent iOS Build & IPA → Run workflow):
+#   all               web checks + iOS Simulator build + unsigned device IPA (+ signed IPA if secrets exist)
+#   simulator         iOS Simulator .app only (compile check, NOT installable on an iPad)
+#   unsigned-device   unsigned .ipa (must be re-signed, e.g. with Sideloadly/AltStore, before installing)
+#   development-ipa   signed development .ipa (needs signing secrets, see docs/BUILD.md)
+#   distribution-ipa  signed ad-hoc / app-store .ipa (needs signing secrets)
 on:
   push:
     branches: ['**']
-    paths-ignore: ['**.md', 'Documentation/**']
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
   workflow_dispatch:
     inputs:
       build_mode:
-        description: 'Build target mode'
+        description: Build mode
         type: choice
         default: all
-        options:
-          - all
-          - simulator
-          - test
-          - unsigned-device
-          - development-ipa
-          - distribution-ipa
+        options: [all, simulator, unsigned-device, development-ipa, distribution-ipa]
 
 concurrency:
   group: zinoagent-ios-${{ github.ref }}
@@ -38,292 +31,226 @@ permissions:
 
 env:
   LLAMA_CPP_TAG: b12020
-  PROJECT_NAME: ZinoAgent
-  SCHEME_NAME: ZinoAgent
+  NODE_VERSION: '22'
 
 jobs:
-  ios-build:
-    name: iPadOS / iOS (${{ github.event.inputs.build_mode || 'all' }})
+  web:
+    name: Web — typecheck, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Upload web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: zinoagent-web-dist
+          path: dist
+          retention-days: 7
+
+  ios:
+    name: iOS (${{ github.event.inputs.build_mode || 'all' }})
+    needs: web
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       BUILD_MODE: ${{ github.event.inputs.build_mode || 'all' }}
       DERIVED_DATA: ${{ github.workspace }}/DerivedData
+      PROJECT: ios/App/App.xcodeproj
+      SCHEME: App
       HAS_SIGNING: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 != '' && secrets.IOS_PROVISIONING_PROFILE_BASE64 != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Select latest stable Xcode
         run: |
-          XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | grep -v beta | sort -V | tail -1)
-          echo "Selecting Xcode: $XCODE"
+          XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          echo "Using $XCODE"
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
-          swift --version
 
-      - name: Install XcodeGen & CMake
-        run: |
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
-          brew list cmake >/dev/null 2>&1 || brew install cmake
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies (lockfile)
+        run: npm ci
+
+      - name: Build web app
+        run: npm run build
 
       - name: Restore cached llama.xcframework
         id: llama-cache
         uses: actions/cache/restore@v4
         with:
-          path: Packages/ZinoLlama/Frameworks/llama.xcframework
+          path: native/zino-native/Frameworks/llama.xcframework
           key: llama-xcframework-${{ env.LLAMA_CPP_TAG }}-${{ hashFiles('scripts/build-llama-xcframework.sh') }}
 
-      - name: Build llama.xcframework (Metal, iOS Device + Simulator)
+      - name: Build llama.xcframework (Metal, device + simulator)
         if: steps.llama-cache.outputs.cache-hit != 'true'
         run: |
-          chmod +x scripts/build-llama-xcframework.sh
+          brew list cmake >/dev/null 2>&1 || brew install cmake
           bash scripts/build-llama-xcframework.sh
 
-      - name: Save llama.xcframework to cache immediately
+      - name: Save llama.xcframework cache
         if: steps.llama-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: Packages/ZinoLlama/Frameworks/llama.xcframework
+          path: native/zino-native/Frameworks/llama.xcframework
           key: llama-xcframework-${{ env.LLAMA_CPP_TAG }}-${{ hashFiles('scripts/build-llama-xcframework.sh') }}
 
-      - name: Generate ZinoAgent.xcodeproj via XcodeGen
-        run: |
-          chmod +x scripts/generate-xcodeproj.sh
-          bash scripts/generate-xcodeproj.sh
+      - name: Capacitor sync (copies web build, links native plugins, registers plugin classes)
+        run: npx cap sync ios
 
-      - name: Cache SwiftPM source packages
+      - name: Verify native plugin registration
+        run: |
+          python3 - <<'PY'
+          import json
+          cfg = json.load(open('ios/App/App/capacitor.config.json'))
+          need = {'ZinoSQLitePlugin','ZinoKeychainPlugin','ZinoHTTPPlugin','ZinoFilesPlugin','ZinoLlamaPlugin','ZinoDiffusionPlugin','ZinoGenModelsPlugin','ZinoDownloadPlugin','ZinoBrowserPlugin','ZinoResourcesPlugin'}
+          missing = need - set(cfg.get('packageClassList', []))
+          assert not missing, f'Missing native plugins: {missing}'
+          print('All native plugins registered:', sorted(need))
+          PY
+
+      - name: Cache SwiftPM packages
         uses: actions/cache@v4
         with:
           path: ${{ env.DERIVED_DATA }}/SourcePackages
-          key: spm-${{ hashFiles('project.yml', 'Packages/ZinoLlama/Package.swift') }}
+          key: spm-${{ hashFiles('ios/App/CapApp-SPM/Package.swift', 'native/zino-native/Package.swift') }}
 
-      - name: Resolve Swift Package dependencies
+      - name: Resolve Swift packages
         run: |
-          xcodebuild -resolvePackageDependencies \
-            -project "${PROJECT_NAME}.xcodeproj" \
-            -scheme "${SCHEME_NAME}" \
-            -clonedSourcePackagesDirPath "${DERIVED_DATA}/SourcePackages"
+          xcodebuild -resolvePackageDependencies -project "$PROJECT" -scheme "$SCHEME" -clonedSourcePackagesDirPath "$DERIVED_DATA/SourcePackages"
 
-      - name: Build for iOS Simulator (Compile Verification)
+      - name: Build for iOS Simulator (compile check)
         if: env.BUILD_MODE == 'all' || env.BUILD_MODE == 'simulator'
         run: |
           set -o pipefail
-          xcodebuild build \
-            -project "${PROJECT_NAME}.xcodeproj" \
-            -scheme "${SCHEME_NAME}" \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "${DERIVED_DATA}" \
-            -clonedSourcePackagesDirPath "${DERIVED_DATA}/SourcePackages" \
-            ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=YES \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee simulator-build.log | tail -n 120
-          grep -q "\*\* BUILD SUCCEEDED \*\*" simulator-build.log
+          xcodebuild build -project "$PROJECT" -scheme "$SCHEME" -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$DERIVED_DATA/SourcePackages" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee simulator-build.log | grep -E "error:|warning: .*ZinoNative|\*\* BUILD" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" simulator-build.log || { echo "::error::Simulator build failed"; grep -E "error:" simulator-build.log | head -60; exit 1; }
           mkdir -p artifacts
-          cd "${DERIVED_DATA}/Build/Products/Debug-iphonesimulator"
-          zip -qry "${GITHUB_WORKSPACE}/artifacts/ZinoAgent-iOS-Simulator.app.zip" "${PROJECT_NAME}.app"
+          (cd "$DERIVED_DATA/Build/Products/Debug-iphonesimulator" && zip -qry "$GITHUB_WORKSPACE/artifacts/ZinoAgent-Simulator.app.zip" App.app)
 
-      - name: Upload Simulator Build Artifact
+      - name: Upload Simulator app (NOT installable on iPad)
         if: env.BUILD_MODE == 'all' || env.BUILD_MODE == 'simulator'
         uses: actions/upload-artifact@v4
         with:
-          name: ZinoAgent-iOS-Simulator-App
-          path: artifacts/ZinoAgent-iOS-Simulator.app.zip
+          name: ZinoAgent-Simulator-App
+          path: artifacts/ZinoAgent-Simulator.app.zip
           retention-days: 14
 
-      - name: Run Unit & Integration Tests on iPad Simulator
-        if: env.BUILD_MODE == 'all' || env.BUILD_MODE == 'test'
-        run: |
-          set -o pipefail
-          SIM_UDID=$(xcrun simctl list devices available -j | python3 -c "
-          import json, sys
-          data = json.load(sys.stdin)['devices']
-          candidates = []
-          for runtime, devs in data.items():
-              if 'iOS' not in runtime: continue
-              for d in devs:
-                  if d.get('isAvailable') and 'iPad' in d.get('name', ''):
-                      candidates.append((runtime, d['name'], d['udid']))
-          candidates.sort(reverse=True)
-          print(candidates[0][2] if candidates else '')
-          ")
-          if [[ -z "$SIM_UDID" ]]; then
-            echo "No iPad simulator found; falling back to first available iOS simulator."
-            SIM_UDID=$(xcrun simctl list devices available -j | python3 -c "
-            import json, sys
-            data = json.load(sys.stdin)['devices']
-            for runtime, devs in sorted(data.items(), reverse=True):
-                if 'iOS' not in runtime: continue
-                for d in devs:
-                    if d.get('isAvailable'):
-                        print(d['udid']); sys.exit(0)
-            ")
-          fi
-          echo "Running tests on Simulator UDID: $SIM_UDID"
-          xcodebuild test \
-            -project "${PROJECT_NAME}.xcodeproj" \
-            -scheme "${SCHEME_NAME}" \
-            -configuration Debug \
-            -destination "id=${SIM_UDID}" \
-            -derivedDataPath "${DERIVED_DATA}" \
-            -clonedSourcePackagesDirPath "${DERIVED_DATA}/SourcePackages" \
-            -resultBundlePath "${GITHUB_WORKSPACE}/artifacts/TestResults.xcresult" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test-run.log | tail -n 160
-
-      - name: Upload Test Results
-        if: always() && (env.BUILD_MODE == 'all' || env.BUILD_MODE == 'test')
-        uses: actions/upload-artifact@v4
-        with:
-          name: ZinoAgent-Test-Results
-          path: |
-            artifacts/TestResults.xcresult
-            test-run.log
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Build Unsigned Device Archive & IPA (Requires Re-Signing Before Install)
+      - name: Archive unsigned device build & package IPA
         if: env.BUILD_MODE == 'all' || env.BUILD_MODE == 'unsigned-device'
         run: |
           set -o pipefail
-          xcodebuild archive \
-            -project "${PROJECT_NAME}.xcodeproj" \
-            -scheme "${SCHEME_NAME}" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -archivePath "${GITHUB_WORKSPACE}/build/ZinoAgent-unsigned.xcarchive" \
-            -derivedDataPath "${DERIVED_DATA}" \
-            -clonedSourcePackagesDirPath "${DERIVED_DATA}/SourcePackages" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" 2>&1 | tee unsigned-archive.log | tail -n 120
-          grep -q "\*\* ARCHIVE SUCCEEDED \*\*" unsigned-archive.log
-
+          xcodebuild archive -project "$PROJECT" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$GITHUB_WORKSPACE/build/ZinoAgent-unsigned.xcarchive" -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$DERIVED_DATA/SourcePackages" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee unsigned-archive.log | grep -E "error:|\*\* ARCHIVE" || true
+          grep -q "\*\* ARCHIVE SUCCEEDED \*\*" unsigned-archive.log || { echo "::error::Device archive failed"; grep -E "error:" unsigned-archive.log | head -60; exit 1; }
           mkdir -p build/Payload artifacts
-          cp -R "${GITHUB_WORKSPACE}/build/ZinoAgent-unsigned.xcarchive/Products/Applications/${PROJECT_NAME}.app" build/Payload/
-          cd build && zip -qry "${GITHUB_WORKSPACE}/artifacts/ZinoAgent-2.0-unsigned.ipa" Payload
+          cp -R "$GITHUB_WORKSPACE/build/ZinoAgent-unsigned.xcarchive/Products/Applications/App.app" build/Payload/
+          (cd build && zip -qry "$GITHUB_WORKSPACE/artifacts/ZinoAgent-unsigned.ipa" Payload)
 
-      - name: Upload Unsigned Device IPA
+      - name: Upload unsigned IPA (requires re-signing before install)
         if: env.BUILD_MODE == 'all' || env.BUILD_MODE == 'unsigned-device'
         uses: actions/upload-artifact@v4
         with:
-          name: ZinoAgent-2.0-Unsigned-IPA-Requires-Resigning
-          path: artifacts/ZinoAgent-2.0-unsigned.ipa
+          name: ZinoAgent-Unsigned-IPA-Requires-Resigning
+          path: artifacts/ZinoAgent-unsigned.ipa
           retention-days: 14
 
-      - name: Archive & Export Signed IPA (Development / Distribution)
-        if: |
-          (env.BUILD_MODE == 'all' && env.HAS_SIGNING == 'true') ||
-          env.BUILD_MODE == 'development-ipa' ||
-          env.BUILD_MODE == 'distribution-ipa'
+      - name: Archive & export signed IPA
+        if: (env.BUILD_MODE == 'all' && env.HAS_SIGNING == 'true') || env.BUILD_MODE == 'development-ipa' || env.BUILD_MODE == 'distribution-ipa'
         env:
           IOS_CERT_P12_B64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
           IOS_CERT_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_PROFILE_B64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           BUNDLE_ID: ${{ secrets.IOS_BUNDLE_IDENTIFIER || 'com.zinoagent.app' }}
-          USE_INCREASED_MEMORY: ${{ secrets.IOS_INCREASED_MEMORY_LIMIT || 'false' }}
+          EXPORT_METHOD_SECRET: ${{ secrets.IOS_EXPORT_METHOD }}
         run: |
           set -euo pipefail
-          if [[ -z "${IOS_CERT_P12_B64}" || -z "${IOS_PROFILE_B64}" || -z "${APPLE_TEAM_ID}" ]]; then
-            echo "::error::Signing secrets (IOS_CERTIFICATE_P12_BASE64, IOS_CERTIFICATE_PASSWORD, IOS_PROVISIONING_PROFILE_BASE64, APPLE_TEAM_ID) are required for a signed IPA."
+          if [[ -z "$IOS_CERT_P12_B64" || -z "$IOS_PROFILE_B64" || -z "$APPLE_TEAM_ID" ]]; then
+            echo "::error::Signing secrets missing (IOS_CERTIFICATE_P12_BASE64, IOS_CERTIFICATE_PASSWORD, IOS_PROVISIONING_PROFILE_BASE64, APPLE_TEAM_ID). See docs/BUILD.md."
             exit 1
           fi
-
-          KEYCHAIN_PATH="$RUNNER_TEMP/zino-signing.keychain-db"
-          KEYCHAIN_PASS="$(uuidgen)"
-          CERT_PATH="$RUNNER_TEMP/cert.p12"
-          PROFILE_PATH="$RUNNER_TEMP/profile.mobileprovision"
-
-          echo "$IOS_CERT_P12_B64" | base64 --decode > "$CERT_PATH"
-          echo "$IOS_PROFILE_B64" | base64 --decode > "$PROFILE_PATH"
-
-          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-
+          KC="$RUNNER_TEMP/zino.keychain-db"; KCP="$(uuidgen)"
+          echo "$IOS_CERT_P12_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          echo "$IOS_PROFILE_B64" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
+          security create-keychain -p "$KCP" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCP" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security list-keychain -d user -s "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCP" "$KC"
+          PROFILE_PLIST="$(security cms -D -i "$RUNNER_TEMP/profile.mobileprovision")"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$PROFILE_PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< "$PROFILE_PLIST")
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")
-          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")
-          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
-
-          EXPORT_METHOD="development"
-          SIGN_STYLE="Apple Development"
-          if [[ "${BUILD_MODE}" == "distribution-ipa" ]]; then
-            EXPORT_METHOD="${{ secrets.IOS_EXPORT_METHOD || 'ad-hoc' }}"
-            SIGN_STYLE="Apple Distribution"
-          fi
-
-          EXTRA_ARGS=()
-          if [[ "$USE_INCREASED_MEMORY" == "true" ]]; then
-            EXTRA_ARGS+=("CODE_SIGN_ENTITLEMENTS=ZinoAgent/Resources/ZinoAgent.entitlements")
-          fi
-
-          xcodebuild archive \
-            -project "${PROJECT_NAME}.xcodeproj" \
-            -scheme "${SCHEME_NAME}" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -archivePath "${GITHUB_WORKSPACE}/build/ZinoAgent-signed.xcarchive" \
-            -derivedDataPath "${DERIVED_DATA}" \
-            -clonedSourcePackagesDirPath "${DERIVED_DATA}/SourcePackages" \
-            CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
-            CODE_SIGN_IDENTITY="$SIGN_STYLE" \
-            "${EXTRA_ARGS[@]}"
-
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          METHOD="development"; IDENTITY="Apple Development"
+          if [[ "$BUILD_MODE" == "distribution-ipa" ]]; then METHOD="${EXPORT_METHOD_SECRET:-release-testing}"; IDENTITY="Apple Distribution"; fi
+          set -o pipefail
+          xcodebuild archive -project "$PROJECT" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$GITHUB_WORKSPACE/build/ZinoAgent-signed.xcarchive" -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$DERIVED_DATA/SourcePackages" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" CODE_SIGN_IDENTITY="$IDENTITY" \
+            2>&1 | tee signed-archive.log | grep -E "error:|\*\* ARCHIVE" || true
+          grep -q "\*\* ARCHIVE SUCCEEDED \*\*" signed-archive.log || { echo "::error::Signed archive failed"; exit 1; }
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>${EXPORT_METHOD}</string>
-            <key>teamID</key>
-            <string>${APPLE_TEAM_ID}</string>
-            <key>signingStyle</key>
-            <string>manual</string>
-            <key>provisioningProfiles</key>
-            <dict>
-              <key>${BUNDLE_ID}</key>
-              <string>${PROFILE_NAME}</string>
-            </dict>
-          </dict>
-          </plist>
-          EOF
+          <plist version="1.0"><dict>
+            <key>method</key><string>$METHOD</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROFILE_NAME</string></dict>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$GITHUB_WORKSPACE/build/ZinoAgent-signed.xcarchive" \
+            -exportPath "$GITHUB_WORKSPACE/artifacts/signed" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          security delete-keychain "$KC" || true
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/profile.mobileprovision"
 
-          xcodebuild -exportArchive \
-            -archivePath "${GITHUB_WORKSPACE}/build/ZinoAgent-signed.xcarchive" \
-            -exportPath "${GITHUB_WORKSPACE}/artifacts/signed-export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
-
-          security delete-keychain "$KEYCHAIN_PATH" || true
-          rm -f "$CERT_PATH" "$PROFILE_PATH"
-
-      - name: Upload Signed IPA Artifact
-        if: |
-          (env.BUILD_MODE == 'all' && env.HAS_SIGNING == 'true') ||
-          env.BUILD_MODE == 'development-ipa' ||
-          env.BUILD_MODE == 'distribution-ipa'
+      - name: Upload signed IPA
+        if: (env.BUILD_MODE == 'all' && env.HAS_SIGNING == 'true') || env.BUILD_MODE == 'development-ipa' || env.BUILD_MODE == 'distribution-ipa'
         uses: actions/upload-artifact@v4
         with:
-          name: ZinoAgent-2.0-Signed-IPA
-          path: artifacts/signed-export/*.ipa
+          name: ZinoAgent-Signed-IPA
+          path: artifacts/signed/*.ipa
           retention-days: 30
 
-      - name: Upload Build Logs on Failure
-        if: failure()
+      - name: Build summary
+        if: always()
+        run: |
+          {
+            echo "## ZinoAgent iOS build ($BUILD_MODE)"
+            for f in simulator-build.log unsigned-archive.log signed-archive.log; do
+              [[ -f "$f" ]] || continue
+              echo "### $f"
+              if grep -q "SUCCEEDED" "$f"; then echo "✅ succeeded"; else echo "❌ failed"; echo '```'; grep -E "error:" "$f" | head -40; echo '```'; fi
+            done
+            [[ "$HAS_SIGNING" == "true" ]] || echo "ℹ️ No signing secrets configured: the device IPA is unsigned and must be re-signed before installing on an iPad. The Simulator app cannot be installed on an iPad."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xcodebuild-diagnostic-logs
-          path: "*.log"
+          name: xcodebuild-logs
+          path: '*.log'
           if-no-files-found: ignore
           retention-days: 7

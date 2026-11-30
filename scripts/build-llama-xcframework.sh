@@ -2,12 +2,12 @@
 set -euo pipefail
 
 # Builds llama.xcframework (Metal-accelerated, iOS device + iOS simulator) from a pinned
-# llama.cpp tag for ZinoAgent 2.0.
+# llama.cpp tag for ZinoAgent (native/zino-native).
 LLAMA_CPP_TAG="${LLAMA_CPP_TAG:-b12020}"
 LLAMA_CPP_COMMIT="${LLAMA_CPP_COMMIT:-0ec4027a2a0183de87c007069adddc06e665f7de}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEST="$ROOT/Packages/ZinoLlama/Frameworks/llama.xcframework"
+DEST="$ROOT/native/zino-native/Frameworks/llama.xcframework"
 WORK="${LLAMA_BUILD_DIR:-$ROOT/.build/llama.cpp-$LLAMA_CPP_TAG}"
 
 if [[ -d "$DEST" && -f "$DEST/.zino-tag" && "$(cat "$DEST/.zino-tag")" == "$LLAMA_CPP_TAG" ]]; then

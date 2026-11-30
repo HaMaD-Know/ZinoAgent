@@ -1,0 +1,12 @@
+{
+  "name": "zino-native",
+  "version": "3.0.0",
+  "private": true,
+  "description": "ZinoAgent native iOS Capacitor plugins (Keychain, secure HTTP, files, llama.cpp, Core ML, downloads, browser, resources, SQLite).",
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  },
+  "files": ["ios/Sources/", "Package.swift", "Frameworks/"]
+}

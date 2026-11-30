@@ -11,7 +11,7 @@ DerivedData/
 *.log
 
 # Compiled native frameworks (built by scripts/build-llama-xcframework.sh)
-Packages/ZinoLlama/Frameworks/llama.xcframework/
+native/zino-native/Frameworks/llama.xcframework/
 
 # Signing & Secrets — NEVER commit credentials, certs, or profiles
 *.p12
