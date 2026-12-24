@@ -7,6 +7,8 @@ struct GGUFReader {
         var version: UInt32 = 0
         var architecture = ""
         var name: String?
+        /// The model's own settings as JSON (TRELLIS.2 files).
+        var config: String?
         var sizeLabel: String?
         var fileType: Int?
         var contextLength: Int?
@@ -124,6 +126,7 @@ struct GGUFReader {
         let arch = (strings["general.architecture"] ?? "").lowercased()
         info.architecture = arch
         info.name = strings["general.name"] ?? strings["general.basename"]
+        info.config = strings["trellis.config_json"]
         info.sizeLabel = strings["general.size_label"]
         info.fileType = ints["general.file_type"]
         info.contextLength = ints["\(arch).context_length"]

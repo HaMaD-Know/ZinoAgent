@@ -79,6 +79,20 @@ export const CATALOG: CatalogEntry[] = [
     license: 'MIT', attribution: 'Stability AI and Tripo AI; GGUF by oxide-lab',
   },
   {
+    id: 'trellis2-q4', category: 'threeD', name: 'TRELLIS.2 (GGUF, Q4)', format: 'gguf-gen',
+    description: 'Turns one picture into a detailed 3D model with a real texture. Much better than TripoSR, but far slower. Experimental on 8 GB. Downloads seven files.',
+    hf: { repo: 'ilintar/trellis2-gguf', file: 'q4/shape_flow_512.gguf' }, approxBytes: 730_520_576,
+    license: 'MIT; image encoder: DINOv3 License (Meta)', attribution: 'Microsoft; image encoder by Meta; GGUF by ilintar',
+    extra: [
+      { name: 'TRELLIS.2 image encoder (DINOv3)', hf: { repo: 'ilintar/trellis2-gguf', file: 'q4/dinov3.gguf' }, approxBytes: 172_662_976, license: 'DINOv3 License' },
+      { name: 'TRELLIS.2 structure model', hf: { repo: 'ilintar/trellis2-gguf', file: 'q4/ss_flow.gguf' }, approxBytes: 730_496_672, license: 'MIT' },
+      { name: 'TRELLIS.2 structure decoder', hf: { repo: 'ilintar/trellis2-gguf', file: 'q4/ss_dec.gguf' }, approxBytes: 147_379_392, license: 'MIT' },
+      { name: 'TRELLIS.2 shape decoder', hf: { repo: 'ilintar/trellis2-gguf', file: 'q4/shape_dec.gguf' }, approxBytes: 845_423_552, license: 'MIT' },
+      { name: 'TRELLIS.2 texture model', hf: { repo: 'ilintar/trellis2-gguf', file: 'q4/tex_flow_512.gguf' }, approxBytes: 730_548_224, license: 'MIT' },
+      { name: 'TRELLIS.2 texture decoder', hf: { repo: 'ilintar/trellis2-gguf', file: 'q4/tex_dec.gguf' }, approxBytes: 845_414_272, license: 'MIT' },
+    ],
+  },
+  {
     id: 'wan21-13b-q4', category: 'video', name: 'Wan 2.1 text → video 1.3B (GGUF, Q4)', format: 'gguf-gen',
     description: 'Short, small, slow clips. Experimental on 8 GB: start with 1 second. Few steps are faster but blurry. Downloads three files.',
     hf: { repo: 'samuelchristlie/Wan2.1-T2V-1.3B-GGUF', file: 'Wan2.1-T2V-1.3B-Q4_K_M.gguf' }, approxBytes: 982_716_640,

@@ -12,7 +12,7 @@ import type { ImageRequest, JobStatus, ProviderConfig, ProviderImage, ThreeDRequ
 import { assets } from '../asset-manager';
 import { localModels, physicalMemory, type LocalModel } from '../local-models';
 import { modelSets, type SetInfo } from '../local-models/sets';
-import { closestSize, localImageOptions, localVideoOptions, MESH_RESOLUTION, setFamily, videoFrames } from '../local-models/options';
+import { closestSize, localImageOptions, localVideoOptions, MESH_RESOLUTION, MESH_TRIANGLES, setFamily, videoFrames } from '../local-models/options';
 import { resourceManager, useResources } from '../resources';
 import { sleep } from '@/providers/adapters/common';
 import { settingsNow } from '@/state/app';
@@ -47,6 +47,7 @@ export interface ThreeDParams {
   texture: boolean;
   /** On-device models only: cut the subject out of the picture first. */
   removeBackground?: boolean;
+  steps?: number;
 }
 export interface VideoParams {
   prompt: string;
@@ -101,17 +102,18 @@ async function inputImage(assetId?: string): Promise<ProviderImage | undefined> 
 const label: Record<GenCategory, string> = { image: 'Image', threeD: '3D model', video: 'Video' };
 
 /** Share of the whole job each engine stage takes, and what to show for it. */
-const STAGES: Record<'image' | 'video' | 'mesh', Record<string, [number, number, string]>> = {
+const STAGES: Record<'image' | 'video' | 'mesh' | 'trellis', Record<string, [number, number, string]>> = {
   mesh: { 'removing background': [0, 0.03, 'Finding the subject'], loading: [0.03, 0.1, 'Loading the 3D model'], 'reading picture': [0.1, 0.15, 'Reading the picture'], shape: [0.15, 0.6, 'Building the shape'], surface: [0.6, 0.92, 'Making the surface'], colour: [0.92, 1, 'Adding colours'] },
+  trellis: { 'removing background': [0, 0.01, 'Finding the subject'], 'reading picture': [0.01, 0.04, 'Reading the picture'], structure: [0.04, 0.34, 'Building the rough shape'], shape: [0.34, 0.64, 'Adding shape detail'], 'decoding shape': [0.64, 0.68, 'Making the surface'], colour: [0.68, 0.86, 'Making colours'], 'decoding colour': [0.86, 0.9, 'Making colours'], surface: [0.9, 1, 'Cleaning up the model'] },
   image: { loading: [0, 0.1, 'Loading'], sampling: [0.1, 0.9, 'Step'], vae_decode: [0.9, 1, 'Decoding the picture'], tiling: [0.9, 1, 'Decoding the picture'] },
   video: { loading: [0, 0.05, 'Loading'], sampling: [0.05, 0.85, 'Step'], vae_decode: [0.85, 0.97, 'Decoding the frames'], tiling: [0.85, 0.97, 'Decoding the frames'], saving: [0.97, 1, 'Saving the video'] },
 };
-export function stageProgress(kind: 'image' | 'video' | 'mesh', stage: string, done: number, total: number): { value: number | null; text: string } {
+export function stageProgress(kind: keyof typeof STAGES, stage: string, done: number, total: number): { value: number | null; text: string } {
   const s = STAGES[kind][stage];
   const share = total > 0 ? Math.min(1, done / total) : 0;
   if (!s) return { value: null, text: `${stage.replace(/_/g, ' ')}…` };
   // Loading happens again before each stage (text encoder, model, VAE), so it must not move the bar.
-  const value = stage === 'loading' && kind !== 'mesh' ? null : s[0] + (s[1] - s[0]) * share;
+  const value = stage === 'loading' && (kind === 'image' || kind === 'video') ? null : s[0] + (s[1] - s[0]) * share;
   return { value, text: stage === 'sampling' ? `Step ${done}/${total}` : `${s[2]}…` };
 }
 
@@ -248,9 +250,10 @@ export const generation = {
   async runGguf(t: GenerationTask, m: LocalModel, o: Omit<Parameters<typeof GgufGen.generate>[0], 'requestId' | 'files' | 'gpu'>, span: [number, number] = [0, 1]): Promise<GgufGenResult> {
     await localModels.load(m.id);
     const gpu = m.config.gpu !== false;
+    const kind = (m.info as unknown as SetInfo).family === 'trellis2' ? 'trellis' : o.kind;
     const off = GgufGen.addListener('progress', (d) => {
       if (d.requestId !== t.id || t.status !== 'running') return;
-      const p = stageProgress(o.kind, d.stage, d.done, d.total);
+      const p = stageProgress(kind, d.stage, d.done, d.total);
       if (p.value != null) t.progress = span[0] + (span[1] - span[0]) * p.value;
       t.message = p.text;
       void save(t);
@@ -289,7 +292,8 @@ export const generation = {
       if (signal.aborted || !picture) throw new AppError('cancelled', 'Cancelled');
     }
     const r = await this.runGguf(t, m, {
-      kind: 'mesh', initImagePath: picture.path, resolution: MESH_RESOLUTION[p.geometryQuality] ?? 192, removeBackground: p.removeBackground !== false, outputPath: `tmp/${t.id}.glb`,
+      kind: 'mesh', initImagePath: picture.path, resolution: MESH_RESOLUTION[p.geometryQuality] ?? 192, triangles: MESH_TRIANGLES[p.geometryQuality] ?? 60_000, textureSize: p.textureResolution, steps: p.steps ?? setFamily(m)?.steps?.default,
+      removeBackground: p.removeBackground !== false, outputPath: `tmp/${t.id}.glb`,
     }, [start, 1]);
     const model = await assets.fromAppFile(r.path, {
       name: `${(p.prompt || picture.name.replace(/\.[^.]+$/, '')).slice(0, 40) || 'model'}.glb`, chatId: ctx.chatId, messageId: ctx.messageId, taskId: t.id,

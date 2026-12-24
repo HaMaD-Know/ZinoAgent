@@ -4,10 +4,11 @@ import type { GenFileInfo } from '@/native';
 import { classify, FAMILIES } from '@/services/local-models/roles';
 import { modelSets, type SetInfo } from '@/services/local-models/sets';
 import { localModels } from '@/services/local-models';
-import { closestSize, localImageOptions, localVideoOptions, videoFrames } from '@/services/local-models/options';
+import { closestSize, local3DOptions, localImageOptions, localVideoOptions, videoFrames } from '@/services/local-models/options';
 import { CATALOG, hfResolveUrl, hfTreeUrl } from '@/services/local-models/catalog';
 import { modelOptions } from '@/services/ai-router/models';
 import { generation, stageProgress } from '@/services/generation';
+import { assets } from '@/services/asset-manager';
 import { db } from '@/database/db';
 
 // Capacitor plugins are proxies that cannot be spied on, so the two used here are replaced.
@@ -18,7 +19,8 @@ const { GgufGen, Files } = vi.hoisted(() => ({
 vi.mock('@/native', async (original) => ({ ...(await original<typeof import('@/native')>()), GgufGen, Files }));
 
 // Tensor names and shapes read from the real files named in the catalog (shortened).
-const real = headers as unknown as Record<'sdxs' | 'wan13' | 'umt5' | 'wanVae' | 'triposr', GenFileInfo>;
+const TRELLIS = ['shape_flow_512', 'dinov3', 'ss_flow', 'ss_dec', 'shape_dec', 'tex_flow_512', 'tex_dec'] as const;
+const real = headers as unknown as Record<'sdxs' | 'wan13' | 'umt5' | 'wanVae' | 'triposr' | (typeof TRELLIS)[number], GenFileInfo>;
 const file = (tensors: Record<string, number[]>, architecture = ''): GenFileInfo => ({ container: 'gguf', architecture, sizeBytes: 1, tensors });
 const RAM = 8 * 1024 ** 3;
 
@@ -35,6 +37,14 @@ describe('recognising model files', () => {
     expect(classify(real.umt5)).toMatchObject({ role: 't5', kind: 'umt5' });
     expect(classify(real.wanVae)).toMatchObject({ role: 'vae', kind: 'wan21' });
     expect(classify(real.triposr)).toMatchObject({ role: 'mesh', kind: 'triposr' });
+  });
+
+  it('recognises the seven TRELLIS.2 files, whose networks look alike', () => {
+    expect(TRELLIS.map((n) => classify(real[n]).role)).toEqual(['mesh', 'imageEncoder', 'structure', 'structureDecoder', 'shapeDecoder', 'texture', 'textureDecoder']);
+    expect(classify(real.shape_flow_512).kind).toBe('trellis2');
+    const big = { ...real.shape_flow_512, config: '{"args":{"resolution":64,"in_channels":32}}' };
+    expect(classify(big)).toMatchObject({ role: null, reason: expect.stringContaining('512 version') });
+    expect(classify({ ...real.shape_flow_512, config: undefined }).role).toBeNull();
   });
 
   it('tells Wan variants apart, also when a converter merged dimensions', () => {
@@ -100,6 +110,25 @@ describe('model sets', () => {
     const wrong = await modelSets.addFile('models/video/flux-vae.safetensors', {}, RAM);
     await expect(modelSets.attach(modelId!, 'vae', wrong.file.id, RAM)).rejects.toThrow('does not fit');
     await expect(modelSets.addFile('models/video/x.gguf', {}, RAM)).rejects.toThrow('mystery');
+  });
+
+  it('builds a TRELLIS.2 set from its files in any order and runs it with its own settings', async () => {
+    fakeFiles(Object.fromEntries(TRELLIS.map((n) => [`models/threeD/${n}.gguf`, { ...real[n], sizeBytes: 0.8e9 }])));
+    let id = '';
+    for (const n of [...TRELLIS].reverse()) id = (await modelSets.addFile(`models/threeD/${n}.gguf`, {}, RAM)).modelId ?? id;
+    const m = (await localModels.get(id))!;
+    expect(m.compatibility.status).toBe('experimental');
+    expect(Object.keys(await modelSets.paths(id))).toHaveLength(7);
+    expect(local3DOptions(m, null)).toMatchObject({ steps: { default: 12 }, textureResolutions: [1024, 2048], modes: ['image'] });
+
+    const picture = await assets.insert('asset_chair', 'assets/chair.png', 1, { name: 'chair.png', mime: 'image/png', kind: 'image' });
+    const run = GgufGen.generate.mockImplementation(async (o: { outputPath: string }) => ({ path: o.outputPath, seconds: 300, peakMemoryBytes: 2e9, vertices: 10, triangles: 20 }));
+    const t = await generation.wait((await generation.start('threeD', { source: 'offline', providerId: 'local', modelId: id }, {
+      prompt: '', mode: 'image', inputAssetId: picture.id, geometryQuality: 'high', textureResolution: 2048, pbr: true, texture: true, steps: 20,
+    })).id);
+    expect(t.error).toBeNull();
+    expect(run.mock.calls.at(-1)![0]).toMatchObject({ kind: 'mesh', steps: 20, triangles: 120_000, textureSize: 2048, files: { mesh: 'models/threeD/shape_flow_512.gguf', structure: 'models/threeD/ss_flow.gguf' } });
+    expect(stageProgress('trellis', 'shape', 600, 1200)).toEqual({ value: expect.closeTo(0.49), text: 'Adding shape detail…' });
   });
 
   it('says compatible only after a real run', async () => {

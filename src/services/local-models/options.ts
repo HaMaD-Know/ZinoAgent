@@ -10,7 +10,7 @@ export interface Range {
 }
 export type LocalImageOptions = ImageOption & { steps?: Range; guidance?: Range };
 export type LocalVideoOptions = VideoOptions & { steps?: Range };
-export type Local3DOptions = ThreeDOptions & { removeBackground?: boolean; note?: string };
+export type Local3DOptions = ThreeDOptions & { removeBackground?: boolean; note?: string; steps?: Range };
 
 export const setFamily = (m: LocalModel | null): Family | null => (m?.format === 'gguf-gen' ? family((m.info as unknown as SetInfo).family) : null);
 
@@ -37,16 +37,19 @@ export function localVideoOptions(m: LocalModel | null): LocalVideoOptions {
 
 /** Text → 3D runs in two steps on the device: make a picture, then turn it into a model. */
 export function local3DOptions(m: LocalModel | null, imageModelName: string | null): Local3DOptions {
-  if (!setFamily(m)) return { modes: [], polycount: null, textureResolutions: [], pbr: false, formats: ['glb'] };
+  const f = setFamily(m);
+  if (!f) return { modes: [], polycount: null, textureResolutions: [], pbr: false, formats: ['glb'] };
   return {
-    modes: imageModelName ? ['image', 'text'] : ['image'], polycount: null, textureResolutions: [], pbr: false, formats: ['glb'], removeBackground: true,
+    modes: imageModelName ? ['image', 'text'] : ['image'], polycount: null, textureResolutions: f.steps ? [1024, 2048] : [], pbr: false, formats: ['glb'], removeBackground: true, steps: f.steps,
     note: imageModelName
       ? `Text → 3D takes two steps on this iPad: ${imageModelName} makes a picture, then the 3D model is built from it.`
       : 'To use text → 3D on this iPad, also install an on-device image model.',
   };
 }
 
+/** TripoSR: surface grid. TRELLIS.2: triangles kept after simplifying. */
 export const MESH_RESOLUTION = { low: 128, medium: 192, high: 256, ultra: 320 } as const;
+export const MESH_TRIANGLES = { low: 25_000, medium: 60_000, high: 120_000, ultra: 250_000 } as const;
 
 /** Wan-style models make 4k+1 frames. */
 export const videoFrames = (seconds: number, fps: number) => Math.max(1, Math.round((seconds * fps) / 4)) * 4 + 1;

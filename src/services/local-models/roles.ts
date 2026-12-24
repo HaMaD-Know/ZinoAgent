@@ -5,12 +5,14 @@ import type { Category } from '@/types';
  * Works out what a .gguf / .safetensors file is for by looking at its tensor names and shapes.
  * Labels inside model files are often missing or wrong, so names and shapes decide.
  */
-export type FileRole = 'checkpoint' | 'diffusion' | 'highNoise' | 'clipL' | 'clipG' | 't5' | 'llm' | 'clipVision' | 'vae' | 'tinyVae' | 'mesh';
+export type FileRole = 'checkpoint' | 'diffusion' | 'highNoise' | 'clipL' | 'clipG' | 't5' | 'llm' | 'clipVision' | 'vae' | 'tinyVae' | 'mesh'
+  | 'imageEncoder' | 'structure' | 'structureDecoder' | 'shapeDecoder' | 'texture' | 'textureDecoder';
 
 export const ROLE_LABEL: Record<FileRole, string> = {
   checkpoint: 'Main model', diffusion: 'Main model', highNoise: 'High-noise model', clipL: 'Text encoder (CLIP-L)', clipG: 'Text encoder (CLIP-G)',
   t5: 'Text encoder (T5)', llm: 'Text encoder (language model)', clipVision: 'Image encoder (CLIP vision)', vae: 'VAE (picture decoder)',
   tinyVae: 'Tiny VAE (fast decoder)', mesh: '3D model',
+  imageEncoder: 'Image encoder', structure: 'Structure model', structureDecoder: 'Structure decoder', shapeDecoder: 'Shape decoder', texture: 'Texture model', textureDecoder: 'Texture decoder',
 };
 export const MAIN_ROLES: FileRole[] = ['checkpoint', 'diffusion', 'mesh'];
 
@@ -69,6 +71,13 @@ export const FAMILIES = {
   wan22I2V: wan('Wan 2.2 image → video', { imageInput: 'required', parts: [{ role: 't5', kind: 'umt5', hint: 'umt5-xxl' }, vae('wan21', 'wan_2.1_vae'), { role: 'highNoise', kind: 'wan22I2V', hint: 'the matching high-noise file' }] }),
   wan22TI2V: wan('Wan 2.2 text/image → video 5B', { imageInput: 'optional', fps: 24, flowShift: 5, workBytes: 1.2 * GB, parts: [{ role: 't5', kind: 'umt5', hint: 'umt5-xxl' }, vae('wan22', 'wan2.2_vae')] }),
   triposr: { label: 'TripoSR', category: 'threeD', workBytes: 0.9 * GB, sizes: [], imageInput: 'required', parts: [] },
+  trellis2: {
+    label: 'TRELLIS.2', category: 'threeD', workBytes: 1 * GB, sizes: [], imageInput: 'required', steps: { min: 4, max: 25, default: 12 },
+    parts: [
+      { role: 'imageEncoder', kind: 'dinov3', hint: 'dinov3' }, { role: 'structure', kind: 'trellis2', hint: 'ss_flow' }, { role: 'structureDecoder', kind: 'trellis2', hint: 'ss_dec' },
+      { role: 'shapeDecoder', kind: 'trellis2', hint: 'shape_dec' }, { role: 'texture', kind: 'trellis2', hint: 'tex_flow_512' }, { role: 'textureDecoder', kind: 'trellis2', hint: 'tex_dec' },
+    ],
+  },
 } satisfies Record<string, Family>;
 export type FamilyId = keyof typeof FAMILIES;
 export const family = (id: string): Family => FAMILIES[id as FamilyId] as Family;
@@ -107,6 +116,8 @@ export function classify(f: GenFileInfo): FilePart {
 
   if (arch === 'triposr') return part('mesh', 'triposr', 'TripoSR');
   if (has('image_tokenizer.model.embeddings.cls_token') && has('tokenizer.embeddings')) return no('This is a TripoSR model, but not in the GGUF layout the app reads. Use a TripoSR .gguf file.');
+  if (arch === 'dinov3-vitl16') return part('imageEncoder', 'dinov3', 'DINOv3 image encoder');
+  if (arch.startsWith('trellis2-')) return trellisPart(f, part, no);
   for (const [re, label] of KNOWN_UNSUPPORTED) if (names.some((n) => re.test(n))) return no(`This is a ${label} model. The app has no engine for that type yet.`);
 
   const main = diffusionFamily(t);
@@ -158,6 +169,26 @@ export function classify(f: GenFileInfo): FilePart {
     return part('llm', `llm-${dim}`, `${f.name ?? arch} language model`);
   }
   return no(arch ? `The app has no engine for “${arch}” models.` : 'The app does not recognise this model type.');
+}
+
+/** The shape and texture networks look alike; their stored settings tell them apart. */
+function trellisPart(f: GenFileInfo, part: (r: FileRole, k: string, l: string) => FilePart, no: (reason: string) => FilePart): FilePart {
+  switch (f.architecture.toLowerCase()) {
+    case 'trellis2-ss-flow': return part('structure', 'trellis2', 'TRELLIS.2 structure model');
+    case 'trellis2-ss-dec': return part('structureDecoder', 'trellis2', 'TRELLIS.2 structure decoder');
+    case 'trellis2-shape-dec': return part('shapeDecoder', 'trellis2', 'TRELLIS.2 shape decoder');
+    case 'trellis2-tex-dec': return part('textureDecoder', 'trellis2', 'TRELLIS.2 texture decoder');
+    case 'trellis2-slat-flow': {
+      let args: { resolution?: number; in_channels?: number } = {};
+      try {
+        args = (JSON.parse(f.config ?? '{}') as { args?: typeof args }).args ?? {};
+      } catch { /* handled below */ }
+      if (args.resolution === 64) return no('This is the 1024 version of a TRELLIS.2 file. The app uses the smaller 512 version (shape_flow_512, tex_flow_512).');
+      if (args.resolution !== 32) return no('This TRELLIS.2 file does not say which part it is. Use the files from the catalog.');
+      return args.in_channels === 64 ? part('texture', 'trellis2', 'TRELLIS.2 texture model') : part('mesh', 'trellis2', 'TRELLIS.2');
+    }
+    default: return no('This part of TRELLIS.2 is not needed by the app.');
+  }
 }
 
 function diffusionFamily(t: Record<string, number[]>): { id: FamilyId; prefix: string } | null {

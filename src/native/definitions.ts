@@ -246,6 +246,8 @@ export interface GenFileInfo {
   container: 'gguf' | 'safetensors';
   architecture: string;
   name?: string;
+  /** The model's own settings as JSON, when the file has them (TRELLIS.2). */
+  config?: string;
   /** ggml type id holding most of the weights. */
   mainType?: number;
   sizeBytes: number;
@@ -265,7 +267,7 @@ export interface GgufGenResult {
   triangles?: number;
 }
 
-/** GGUF images, video (stable-diffusion.cpp) and 3D (TripoSR) through ZinoGen.framework. */
+/** GGUF images, video and 3D through ZinoGen.framework (stable-diffusion.cpp, TripoSR) and ZinoTrellis.framework (TRELLIS.2). */
 export interface ZinoGgufGenPlugin {
   runtimeInfo(): Promise<{ compiledIn: boolean; gpu?: boolean; engine?: string }>;
   inspectFile(o: { path: string }): Promise<GenFileInfo>;
@@ -289,7 +291,10 @@ export interface ZinoGgufGenPlugin {
     frames?: number;
     fps?: number;
     flowShift?: number;
-    /** 3D: surface grid 64-320. */
+    /** TRELLIS.2: triangles after simplifying, and texture size in pixels. */
+    triangles?: number;
+    textureSize?: number;
+    /** TripoSR: surface grid 64-320. */
     resolution?: number;
     removeBackground?: boolean;
   }): Promise<GgufGenResult>;

@@ -7,7 +7,8 @@ import PackageDescription
 // `Frameworks/llama.xcframework` is built from llama.cpp (pinned tag) by
 // scripts/build-llama-xcframework.sh — locally on a Mac or in GitHub Actions.
 // `Frameworks/ZinoGen.xcframework` (GGUF images, video, 3D) comes from native/zinogen through
-// scripts/build-zinogen-xcframework.sh.
+// scripts/build-zinogen-xcframework.sh, and so does `Frameworks/ZinoTrellis.xcframework`
+// (TRELLIS.2 3D) from native/zinotrellis.
 let package = Package(
     name: "ZinoNative",
     platforms: [.iOS(.v17)],
@@ -22,6 +23,7 @@ let package = Package(
     targets: [
         .binaryTarget(name: "llama", path: "Frameworks/llama.xcframework"),
         .binaryTarget(name: "ZinoGen", path: "Frameworks/ZinoGen.xcframework"),
+        .binaryTarget(name: "ZinoTrellis", path: "Frameworks/ZinoTrellis.xcframework"),
         .target(
             name: "ZinoNativePlugins",
             dependencies: [
@@ -30,7 +32,8 @@ let package = Package(
                 .product(name: "StableDiffusion", package: "ml-stable-diffusion"),
                 .product(name: "ZIPFoundation", package: "ZIPFoundation"),
                 "llama",
-                "ZinoGen"
+                "ZinoGen",
+                "ZinoTrellis"
             ],
             path: "ios/Sources/ZinoNativePlugins",
             linkerSettings: [

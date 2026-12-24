@@ -29,6 +29,8 @@ export function ThreeDStudio() {
   const [pbr, setPbr] = useState(true);
   const [texture, setTexture] = useState(true);
   const [cutOut, setCutOut] = useState(true);
+  const [steps, setSteps] = useState(0);
+  const [texSize, setTexSize] = useState<ThreeDParams['textureResolution']>(2048);
   const doc = useScenes((s) => s.docs[SID]);
   const tasks = useStudioTasks('threeD');
   const { run, busy } = useAction();
@@ -36,6 +38,7 @@ export function ThreeDStudio() {
 
   useEffect(() => {
     if (opts?.modes.length && !opts.modes.includes(mode)) setMode(opts.modes[0]);
+    setSteps(opts?.steps?.default ?? 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opts]);
   useEffect(() => {
@@ -57,7 +60,7 @@ export function ThreeDStudio() {
       }
       await generation.start('threeD', option.ref, {
         prompt, mode, inputAssetId: mode === 'image' ? input ?? undefined : undefined, sourceAssetId: needsSource ? current?.id : undefined,
-        geometryQuality: quality, targetPolycount: poly ? Number(poly) : undefined, textureResolution: 2048, pbr, texture, removeBackground: opts?.removeBackground ? cutOut : undefined,
+        geometryQuality: quality, targetPolycount: poly ? Number(poly) : undefined, textureResolution: opts?.steps ? texSize : 2048, pbr, texture, removeBackground: opts?.removeBackground ? cutOut : undefined, steps: steps || undefined,
       });
     });
 
@@ -79,6 +82,12 @@ export function ThreeDStudio() {
           <Seg value={quality} onChange={setQuality} options={(['low', 'medium', 'high', 'ultra'] as const).map((q) => ({ value: q, label: q }))} />
         </Field>
         {opts?.polycount && <Field label="Target polygons (optional)" hint={`${opts.polycount.min.toLocaleString()}–${opts.polycount.max.toLocaleString()}`}><input className="input" inputMode="numeric" value={poly} onChange={(e) => setPoly(e.target.value.replace(/\D/g, ''))} /></Field>}
+        {opts?.steps && (
+          <>
+            <Field label={`Steps: ${steps}`} hint="More steps = cleaner shapes, but slower. Few steps can leave holes."><input type="range" min={opts.steps.min} max={opts.steps.max} value={steps} onChange={(e) => setSteps(Number(e.target.value))} /></Field>
+            <Field label="Texture size"><Seg value={String(texSize)} onChange={(v) => setTexSize(Number(v) as ThreeDParams['textureResolution'])} options={opts.textureResolutions.map((n) => ({ value: String(n), label: `${n} px` }))} /></Field>
+          </>
+        )}
         {opts?.pbr && <SettingRow title="PBR materials" desc="Metallic/roughness/normal maps"><Toggle checked={pbr} onChange={setPbr} /></SettingRow>}
         {mode === 'image' && option?.source === 'online' && <SettingRow title="Generate texture"><Toggle checked={texture} onChange={setTexture} /></SettingRow>}
         {opts?.removeBackground && <SettingRow title="Remove background" desc="Keeps only the main object. Pictures that are already cut out are left as they are."><Toggle checked={cutOut} onChange={setCutOut} /></SettingRow>}

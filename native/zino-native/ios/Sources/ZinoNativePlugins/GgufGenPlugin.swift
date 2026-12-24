@@ -7,10 +7,11 @@ import UIKit
 import UniformTypeIdentifiers
 import Vision
 import ZinoGen
+import ZinoTrellis
 import os
 
 /// On-device images, video and 3D from GGUF / safetensors files, through ZinoGen.framework
-/// (stable-diffusion.cpp and a TripoSR port). A model is opened for one generation and closed
+/// (stable-diffusion.cpp and a TripoSR port) and ZinoTrellis.framework (TRELLIS.2). A model is opened for one generation and closed
 /// again, so nothing stays in memory between generations.
 @objc(ZinoGgufGenPlugin)
 public class ZinoGgufGenPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -95,6 +96,7 @@ public class ZinoGgufGenPlugin: CAPPlugin, CAPBridgedPlugin {
             let g = try GGUFReader.read(url, withTensors: true)
             var out: [String: Any] = ["container": "gguf", "architecture": g.architecture, "sizeBytes": g.sizeBytes, "tensors": g.tensors]
             if let n = g.name { out["name"] = n }
+            if let c = g.config { out["config"] = c }
             if let t = g.mainType { out["mainType"] = t }
             return out
         }
@@ -138,10 +140,10 @@ public class ZinoGgufGenPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private func check(_ status: zg_status, _ job: Job) throws {
+    private func check(_ status: zg_status, _ job: Job, _ message: String? = nil) throws {
         if status == ZG_OK { return }
         if let e = job.error { throw e }
-        let text = String(cString: zg_last_error())
+        let text = message ?? String(cString: zg_last_error())
         switch status {
         case ZG_CANCELLED: throw ZinoError(.cancelled, "Cancelled")
         case ZG_OUT_OF_MEMORY: throw ZinoError(.insufficientMemory, "Not enough memory. \(text)")
@@ -298,27 +300,66 @@ public class ZinoGgufGenPlugin: CAPPlugin, CAPBridgedPlugin {
     // MARK: 3D
 
     private func mesh(_ call: CAPPluginCall, _ job: Job, _ out: URL) throws -> [String: Any] {
-        guard let rel = (call.getObject("files") ?? [:])["mesh"] as? String else { throw ZinoError(.invalidArgument, "No 3D model file.") }
-        let model = try AppStorage.url(rel)
+        let files = call.getObject("files") ?? [:]
+        func path(_ role: String) throws -> String? {
+            guard let rel = files[role] as? String else { return nil }
+            let u = try AppStorage.url(rel)
+            guard FileManager.default.fileExists(atPath: u.path) else { throw ZinoError(.notFound, "The file \(u.lastPathComponent) is missing. Import it again.") }
+            return u.path
+        }
+        guard let model = try path("mesh") else { throw ZinoError(.invalidArgument, "No 3D model file.") }
         guard job.progress("removing background", 0, 0) else { throw ZinoError(.cancelled, "Cancelled") }
         let picture = try Self.loadImage(try AppStorage.url(try call.requireString("initImagePath")), maxSide: 1024)
-        let w = picture.width, h = picture.height
+        let w = Int32(picture.width), h = Int32(picture.height)
         let px = try Self.cutOut(picture, removeBackground: call.getBool("removeBackground") ?? true)
-        var info = zg_mesh_info()
-        let status: zg_status = model.path.withCString { modelPath in
-            out.path.withCString { outPath in
-                px.withUnsafeBufferPointer { p in
-                    var r = zg_mesh_request()
-                    r.model_path = modelPath
-                    r.output_glb = outPath
-                    r.rgba = p.baseAddress
-                    r.width = Int32(w)
-                    r.height = Int32(h)
-                    r.resolution = Int32(call.getInt("resolution") ?? 256)
-                    r.gpu = call.getBool("gpu") ?? true
-                    return zg_make_mesh(&r, Self.onProgress, job.pointer, &info)
-                }
+        let gpu = call.getBool("gpu") ?? true
+
+        // Every C string stays valid until the engine returns.
+        var held: [UnsafeMutablePointer<CChar>] = []
+        defer { held.forEach { free($0) } }
+        func c(_ s: String?) -> UnsafePointer<CChar>? {
+            guard let s, let p = strdup(s) else { return nil }
+            held.append(p)
+            return UnsafePointer(p)
+        }
+
+        if let structure = try path("structure") {
+            var r = zt_request()
+            r.image_encoder = c(try path("imageEncoder"))
+            r.structure_flow = c(structure)
+            r.structure_decoder = c(try path("structureDecoder"))
+            r.shape_flow = c(model)
+            r.shape_decoder = c(try path("shapeDecoder"))
+            r.texture_flow = c(try path("texture"))
+            r.texture_decoder = c(try path("textureDecoder"))
+            r.width = w
+            r.height = h
+            r.steps = Int32(max(0, min(50, call.getInt("steps") ?? 0)))
+            r.seed = UInt32(truncatingIfNeeded: call.getInt("seed") ?? Int.random(in: 0..<Int(Int32.max)))
+            r.triangles = Int32(max(0, min(300_000, call.getInt("triangles") ?? 0)))
+            r.texture_size = Int32(max(0, min(4096, call.getInt("textureSize") ?? 0)))
+            r.gpu = gpu
+            r.output_glb = c(out.path)
+            var info = zt_info()
+            let status: zt_status = px.withUnsafeBufferPointer { p in
+                r.rgba = p.baseAddress
+                return zt_make_mesh(&r, Self.onProgress, job.pointer, &info)
             }
+            try check(zg_status(rawValue: status.rawValue), job, String(cString: zt_last_error()))
+            return ["vertices": Int(info.vertices), "triangles": Int(info.triangles), "seed": Int(r.seed)]
+        }
+
+        var r = zg_mesh_request()
+        r.model_path = c(model)
+        r.output_glb = c(out.path)
+        r.width = w
+        r.height = h
+        r.resolution = Int32(call.getInt("resolution") ?? 256)
+        r.gpu = gpu
+        var info = zg_mesh_info()
+        let status: zg_status = px.withUnsafeBufferPointer { p in
+            r.rgba = p.baseAddress
+            return zg_make_mesh(&r, Self.onProgress, job.pointer, &info)
         }
         try check(status, job)
         return ["vertices": Int(info.vertices), "triangles": Int(info.triangles)]

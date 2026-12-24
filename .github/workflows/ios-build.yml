@@ -61,7 +61,7 @@ jobs:
           retention-days: 7
 
   zinogen:
-    name: ZinoGen (${{ matrix.sdk }})
+    name: GGUF engines (${{ matrix.sdk }})
     runs-on: macos-15
     timeout-minutes: 120
     strategy:
@@ -74,8 +74,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .build/zinogen/slices/${{ matrix.sdk }}
-          key: zinogen-${{ matrix.sdk }}-${{ hashFiles('native/zinogen/**', 'scripts/build-zinogen-xcframework.sh') }}
-      - name: Build ZinoGen.framework (GGUF images, video, 3D)
+          key: zinogen-${{ matrix.sdk }}-${{ hashFiles('native/zinogen/**', 'native/zinotrellis/**', 'scripts/build-zinogen-xcframework.sh') }}
+      - name: Build ZinoGen and ZinoTrellis (GGUF images, video, 3D)
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
@@ -88,7 +88,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .build/zinogen/slices/${{ matrix.sdk }}
-          key: zinogen-${{ matrix.sdk }}-${{ hashFiles('native/zinogen/**', 'scripts/build-zinogen-xcframework.sh') }}
+          key: zinogen-${{ matrix.sdk }}-${{ hashFiles('native/zinogen/**', 'native/zinotrellis/**', 'scripts/build-zinogen-xcframework.sh') }}
       - uses: actions/upload-artifact@v4
         with:
           name: zinogen-${{ matrix.sdk }}
@@ -156,7 +156,7 @@ jobs:
         with:
           name: zinogen-iphonesimulator
           path: .build/zinogen/slices/iphonesimulator
-      - name: Assemble ZinoGen.xcframework
+      - name: Assemble ZinoGen.xcframework and ZinoTrellis.xcframework
         run: bash scripts/build-zinogen-xcframework.sh assemble
 
       - name: Capacitor sync (copies web build, links native plugins, registers plugin classes)
