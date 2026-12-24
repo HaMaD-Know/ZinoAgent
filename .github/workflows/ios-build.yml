@@ -56,9 +56,45 @@ jobs:
           path: dist
           retention-days: 7
 
+  zinogen:
+    name: ZinoGen (${{ matrix.sdk }})
+    runs-on: macos-15
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        sdk: [iphoneos, iphonesimulator]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore finished framework
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .build/zinogen/slices/${{ matrix.sdk }}
+          key: zinogen-${{ matrix.sdk }}-${{ hashFiles('native/zinogen/**', 'scripts/build-zinogen-xcframework.sh') }}
+      - name: Build ZinoGen.framework (GGUF images, video, 3D)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          command -v cmake >/dev/null || brew install cmake
+          set -o pipefail
+          bash scripts/build-zinogen-xcframework.sh slice ${{ matrix.sdk }} 2>&1 | tee zinogen.log | grep -vE "^\[ *[0-9]+%\] Building|warning:|^ +[|0-9]" || { grep -E "error|Error" zinogen.log | head -40; exit 1; }
+      - name: Save finished framework
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .build/zinogen/slices/${{ matrix.sdk }}
+          key: zinogen-${{ matrix.sdk }}-${{ hashFiles('native/zinogen/**', 'scripts/build-zinogen-xcframework.sh') }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zinogen-${{ matrix.sdk }}
+          path: .build/zinogen/slices/${{ matrix.sdk }}
+          include-hidden-files: true
+          retention-days: 1
+
   ios:
     name: iOS (${{ github.event.inputs.build_mode || 'all' }})
-    needs: web
+    needs: [web, zinogen]
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -108,6 +144,17 @@ jobs:
           path: native/zino-native/Frameworks/llama.xcframework
           key: llama-xcframework-${{ env.LLAMA_CPP_TAG }}-${{ hashFiles('scripts/build-llama-xcframework.sh') }}
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: zinogen-iphoneos
+          path: .build/zinogen/slices/iphoneos
+      - uses: actions/download-artifact@v4
+        with:
+          name: zinogen-iphonesimulator
+          path: .build/zinogen/slices/iphonesimulator
+      - name: Assemble ZinoGen.xcframework
+        run: bash scripts/build-zinogen-xcframework.sh assemble
+
       - name: Capacitor sync (copies web build, links native plugins, registers plugin classes)
         run: npx cap sync ios
 
@@ -116,7 +163,7 @@ jobs:
           python3 - <<'PY'
           import json
           cfg = json.load(open('ios/App/App/capacitor.config.json'))
-          need = {'ZinoSQLitePlugin','ZinoKeychainPlugin','ZinoHTTPPlugin','ZinoFilesPlugin','ZinoLlamaPlugin','ZinoDiffusionPlugin','ZinoGenModelsPlugin','ZinoDownloadPlugin','ZinoBrowserPlugin','ZinoResourcesPlugin'}
+          need = {'ZinoSQLitePlugin','ZinoKeychainPlugin','ZinoHTTPPlugin','ZinoFilesPlugin','ZinoLlamaPlugin','ZinoDiffusionPlugin','ZinoGenModelsPlugin','ZinoGgufGenPlugin','ZinoDownloadPlugin','ZinoBrowserPlugin','ZinoResourcesPlugin'}
           missing = need - set(cfg.get('packageClassList', []))
           assert not missing, f'Missing native plugins: {missing}'
           print('All native plugins registered:', sorted(need))
@@ -163,6 +210,7 @@ jobs:
           grep -q "\*\* ARCHIVE SUCCEEDED \*\*" unsigned-archive.log || { echo "::error::Device archive failed"; grep -E "error:" unsigned-archive.log | head -60; exit 1; }
           mkdir -p build/Payload artifacts
           cp -R "$GITHUB_WORKSPACE/build/ZinoAgent-unsigned.xcarchive/Products/Applications/App.app" build/Payload/
+          du -sh build/Payload/App.app build/Payload/App.app/Frameworks/* | tee app-size.log
           (cd build && zip -qry "$GITHUB_WORKSPACE/artifacts/ZinoAgent-unsigned.ipa" Payload)
 
       - name: Upload unsigned IPA (requires re-signing before install)

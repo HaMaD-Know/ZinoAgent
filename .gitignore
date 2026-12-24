@@ -10,8 +10,8 @@ DerivedData/
 *.xcresult
 *.log
 
-# Compiled native frameworks (built by scripts/build-llama-xcframework.sh)
-native/zino-native/Frameworks/llama.xcframework/
+# Compiled native frameworks (built by scripts/build-*-xcframework.sh)
+native/zino-native/Frameworks/*.xcframework/
 
 # Signing & Secrets — NEVER commit credentials, certs, or profiles
 *.p12

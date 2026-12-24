@@ -16,6 +16,10 @@ struct GGUFReader {
         var headCountKv: Int?
         var hasChatTemplate = false
         var sizeBytes: Int64 = 0
+        /// Tensor name -> shape in PyTorch order (largest-stride dimension first).
+        var tensors: [String: [Int]] = [:]
+        /// ggml type id that holds most of the weights.
+        var mainType: Int?
     }
 
     private let handle: FileHandle
@@ -96,7 +100,8 @@ struct GGUFReader {
         }
     }
 
-    static func read(_ url: URL) throws -> Info {
+    /// `withTensors` also reads the tensor list, used to recognise image, video and 3D models.
+    static func read(_ url: URL, withTensors: Bool = false) throws -> Info {
         var r = try GGUFReader(url: url)
         defer { try? r.handle.close() }
         var info = Info()
@@ -104,7 +109,7 @@ struct GGUFReader {
         guard try r.int(UInt32.self) == 0x4655_4747 else { throw ZinoError(.unsupportedFormat, "Not a GGUF file (bad magic).") }
         info.version = try r.int(UInt32.self)
         guard info.version == 2 || info.version == 3 else { throw ZinoError(.unsupportedFormat, "Unsupported GGUF version \(info.version).") }
-        _ = try r.int(UInt64.self)
+        let tensorCount = try r.int(UInt64.self)
         let kv = try r.int(UInt64.self)
         guard kv < 100_000 else { throw ZinoError(.unsupportedFormat, "Corrupt GGUF header.") }
         var strings: [String: String] = [:]
@@ -126,6 +131,53 @@ struct GGUFReader {
         info.embeddingLength = ints["\(arch).embedding_length"]
         info.headCount = ints["\(arch).attention.head_count"]
         info.headCountKv = ints["\(arch).attention.head_count_kv"] ?? info.headCount
+        if withTensors { try r.readTensors(tensorCount, into: &info) }
         return info
+    }
+
+    private mutating func readTensors(_ count: UInt64, into info: inout Info) throws {
+        guard count < 100_000 else { throw ZinoError(.unsupportedFormat, "Corrupt GGUF tensor list.") }
+        var weights: [Int: Double] = [:]
+        var lastOffset: UInt64 = 0
+        for _ in 0..<count {
+            let name = try string()
+            let dims = try int(UInt32.self)
+            guard dims <= 8 else { throw ZinoError(.unsupportedFormat, "Corrupt GGUF tensor list.") }
+            var shape: [Int] = []
+            for _ in 0..<dims { shape.append(Int(clamping: try int(UInt64.self))) }
+            let type = Int(try int(UInt32.self))
+            lastOffset = max(lastOffset, try int(UInt64.self))
+            info.tensors[name] = shape.reversed()
+            weights[type, default: 0] += shape.reduce(1.0) { $0 * Double($1) }
+        }
+        info.mainType = weights.max { $0.value < $1.value }?.key
+        guard lastOffset < UInt64(max(0, info.sizeBytes)) else {
+            throw ZinoError(.downloadCorrupt, "The file is incomplete. Download or import it again.")
+        }
+    }
+}
+
+/// Reads the header of a .safetensors file (names and shapes only).
+enum SafetensorsReader {
+    static func read(_ url: URL) throws -> [String: [Int]] {
+        let h = try FileHandle(forReadingFrom: url)
+        defer { try? h.close() }
+        guard let head = try h.read(upToCount: 8), head.count == 8 else { throw ZinoError(.unsupportedFormat, "Not a safetensors file.") }
+        let n = head.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }.littleEndian
+        guard n > 1, n < 100 << 20, let json = try h.read(upToCount: Int(n)), json.count == Int(n),
+              let obj = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else {
+            throw ZinoError(.unsupportedFormat, "Not a readable safetensors file.")
+        }
+        var out: [String: [Int]] = [:]
+        var end = 0
+        for (name, v) in obj where name != "__metadata__" {
+            guard let t = v as? [String: Any], let shape = t["shape"] as? [Int] else { continue }
+            out[name] = shape
+            if let o = t["data_offsets"] as? [Int], o.count == 2 { end = max(end, o[1]) }
+        }
+        guard AppStorage.size(of: url) >= Int64(8 + Int(n) + end) else {
+            throw ZinoError(.downloadCorrupt, "The file is incomplete. Download or import it again.")
+        }
+        return out
     }
 }
