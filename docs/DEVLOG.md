@@ -45,3 +45,11 @@ The user decided on a full remake following the master specification. The SwiftU
 - React StrictMode ran bootstrap twice and created two databases (bootstrap is now guarded).
 - A studio model whose provider list had not been fetched yet looked "unavailable" (now fetched once on demand).
 - The 3D camera fit now accounts for the viewport aspect ratio.
+
+## 3.1: Grok and on-device GGUF generation
+
+- **Grok:** adapter on the Responses API (chat, images, video), Grok Build preset, typed model IDs for every provider.
+- **ZinoGen** (`native/zinogen`): one framework with stable-diffusion.cpp for images and Wan video, and a new C++/ggml port of TripoSR. The Python original was run on the same picture to check the port.
+- **Model sets:** files are recognised by tensor names and shapes, because labels in model files are often missing. New tables `model_files` and `model_components`.
+- **Correction:** 3.0 said that no on-device 3D or video model can run on iPadOS. That was too strong. Engines for GGUF files exist; what limits them on 8 GB is memory and speed.
+- **TRELLIS.2:** not included. Its memory use at the lowest setting is still being measured.

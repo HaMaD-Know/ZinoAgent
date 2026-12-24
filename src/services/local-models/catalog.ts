@@ -80,7 +80,7 @@ export const CATALOG: CatalogEntry[] = [
   },
   {
     id: 'wan21-13b-q4', category: 'video', name: 'Wan 2.1 text → video 1.3B (GGUF, Q4)', format: 'gguf-gen',
-    description: 'Short, small, slow clips. Experimental on 8 GB: start with 1 second and few steps. Downloads three files.',
+    description: 'Short, small, slow clips. Experimental on 8 GB: start with 1 second. Few steps are faster but blurry. Downloads three files.',
     hf: { repo: 'samuelchristlie/Wan2.1-T2V-1.3B-GGUF', file: 'Wan2.1-T2V-1.3B-Q4_K_M.gguf' }, approxBytes: 982_716_640,
     license: 'Apache-2.0', attribution: 'Wan-AI (Alibaba); GGUF by samuelchristlie and city96, VAE by Comfy-Org',
     extra: [

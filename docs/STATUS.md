@@ -2,7 +2,7 @@
 
 Legend: **Implemented**: code is complete and wired into the UI. **Tested**: covered by automated tests (Vitest unit/integration, the Playwright end-to-end scenario, and the CI compile). **Needs config**: needs your API keys, models or signing. **Experimental**: works, but with known limits. **Not verified on device**: needs a physical iPad run that has not been done.
 
-No benchmark numbers or device measurements are claimed here. The app measures them on your iPad (Models → Benchmark, Resources).
+No iPad measurements are claimed here. Engine tests that ran on a Linux computer are labelled as such. The app measures them on your iPad (Models → Benchmark, Resources).
 
 | Feature | Status | Notes |
 |---|---|---|
@@ -10,6 +10,7 @@ No benchmark numbers or device measurements are claimed here. The app measures t
 | SQLite + migrations + restart recovery | Implemented · Tested | sql.js in tests/preview; native SQLite plugin on iPad. |
 | Chat history: new, rename, search, pin, archive, folders, export MD/JSON, delete with confirmation, ⋯ menu, auto titles | Implemented · Tested (repo tests, e2e) | |
 | Per-chat restore: model, effort, dock tab, terminal cwd, browser URL, open 3D model, summaries, assets | Implemented | |
+| xAI Grok: chat (Responses API), images, video, model lists, effort; Grok Build preset; typed model IDs | Implemented · Tested (recorded responses) · Needs config | Not called with a real key yet. |
 | Chat providers: OpenAI, Anthropic, Gemini, OpenAI-compatible | Implemented · Tested (recorded streams) · Needs config | No live calls without your keys. |
 | Multiple keys per provider, Keychain storage, test, model fetch, default model, capabilities | Implemented · Tested (web) · Needs config | |
 | Unified model selector (offline + online), search, capabilities, compatibility, context, RAM, errors, defaults, per studio | Implemented · Tested (e2e) | |
@@ -19,7 +20,10 @@ No benchmark numbers or device measurements are claimed here. The app measures t
 | Offline chat (llama.cpp + Metal), GGUF inspect, load/unload, streaming, cancel, benchmark, tool calls | Implemented · Compiles for device and simulator in CI · Not verified on device | Real speed and memory depend on the model; measure with Benchmark. |
 | Model catalog, Files import, URL download, pause/resume/retry/cancel, size + SHA-256 verification, licences | Implemented · Not verified on device | |
 | Offline image (Core ML Stable Diffusion txt2img/img2img) | Implemented · Compiles for device and simulator in CI · Not verified on device | |
-| Offline 3D / video generation | Experimental (inspect only) | No runnable iPadOS runtime for these models exists today. Packages are inspected and labelled honestly; use online providers. |
+| GGUF model sets: recognise files by content, group main model + text encoder + VAE, share files, show missing parts | Implemented · Tested (headers of the real catalog files) | |
+| Offline GGUF images (Stable Diffusion family) | Implemented · Engine tested on Linux CPU with a real model (SDXS) · Not verified on device | |
+| Offline 3D: picture → GLB (TripoSR GGUF), text → 3D in two steps | Implemented · Engine tested on Linux CPU against the original Python version · Not verified on device | Same picture, 128³ grid, Q8 weights: average surface distance 0.06% of the object's size, every triangle edge closed, colours within 1.6% on average. |
+| Offline video (Wan GGUF) | Experimental · Engine tested on Linux CPU with Wan 2.1 1.3B Q4 · Not verified on device | Test clip: 17 frames, 320×192, 8 steps. It followed the prompt but was blurry; more steps and a larger size look better and take longer. Peak memory 3.1 GB in a separate one-step run. Those are Linux CPU figures, not iPad figures. |
 | Online image: OpenAI, Gemini/Imagen, Stability, compatible | Implemented · Needs config | |
 | Online 3D: Meshy (text/image/refine/retexture), Tripo (text/image/retexture) | Implemented · Tested (mocked e2e + runner test) · Needs config | |
 | Online video: Veo, Sora, Runway | Implemented · Needs config | Resumable polling across restarts. |

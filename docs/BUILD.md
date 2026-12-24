@@ -5,16 +5,18 @@ Everything happens in `.github/workflows/ios-build.yml` on GitHub's `macos-15` r
 ## 1. What runs
 
 1. **web** (Ubuntu): `npm ci` → `npm run typecheck` → `npm test` → `npm run build`.
-2. **ios** (macOS):
+2. **zinogen** (macOS, two parallel jobs: device and simulator): builds `ZinoGen.framework` (GGUF images, video and 3D) from `native/zinogen` and a pinned stable-diffusion.cpp commit. Cached until those sources change.
+3. **ios** (macOS):
    - selects the latest stable Xcode
    - runs `npm ci` and `npm run build`
    - builds or restores `llama.xcframework` from llama.cpp tag `b12020` (Metal, device + simulator; cached after the first run)
    - runs `npx cap sync ios`, which copies the web build and links `native/zino-native` into `ios/App/CapApp-SPM`
-   - checks that all 10 native plugins are registered
+   - joins the two ZinoGen builds into `ZinoGen.xcframework`
+   - checks that all 11 native plugins are registered
    - resolves Swift packages (Capacitor, apple/ml-stable-diffusion 1.1.1, ZIPFoundation)
    - builds and uploads artifacts
 
-The first run takes longer because it compiles llama.cpp; later runs restore it from the cache.
+The first run takes longer because it compiles llama.cpp and ZinoGen; later runs restore them from the cache.
 
 ## 2. Build modes
 
@@ -68,5 +70,8 @@ npm run e2e          # requires the dev server running on :5174 (E2E_URL to over
 ## 5. Notes
 
 - Deployment target: iPadOS/iOS 17.0.
-- Larger on-device models: Apple's `com.apple.developer.kernel.increased-memory-limit` entitlement can raise the app's memory limit. It needs the capability enabled on your App ID and in the provisioning profile, so it is not enabled by default.
+- Larger on-device models: Apple's `com.apple.developer.kernel.increased-memory-limit` entitlement can raise the app's memory limit. It needs the capability enabled on your App ID and in the provisioning profile, so it is not enabled by default. For a signed IPA, tick **increased_memory** when you start the workflow; it stops with a clear message if your profile lacks the capability. Recommended for video.
+- ZinoGen is a separate framework that exports only `zg_*` functions, so its copy of ggml cannot clash with the one in llama.cpp. The build script fails if anything else is exported.
+- To test the engines without an iPad: `cmake -S native/zinogen -B build -DZG_SD_DIR=<stable-diffusion.cpp checkout> -DZG_TOOLS=ON`, then `zinogen-cli` (usage at the top of `native/zinogen/tools/cli.cpp`).
+- If a "job was not acquired by Runner" error appears, GitHub had no free macOS machine. Re-run the workflow.
 - If a native build fails, the job summary lists the first `error:` lines, and `xcodebuild-logs` contains the full logs.
