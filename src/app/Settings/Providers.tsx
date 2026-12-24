@@ -4,7 +4,7 @@ import { Plus, KeyRound, Trash2, RefreshCw, PlugZap, Pencil, Star } from 'lucide
 import type { Category } from '@/types';
 import { CATEGORY_LABEL, CATEGORIES } from '@/types';
 import { providers, type ProviderKey } from '@/services/provider-manager';
-import { adaptersFor, adapter } from '@/providers/registry';
+import { adaptersFor, adapter, PRESETS } from '@/providers/registry';
 import type { ProviderConfig, ProviderKind } from '@/providers/types';
 import { useLive, useAction, Seg, Field, Modal, Toggle, SettingRow, confirmDialog, promptDialog, StatusDot, Empty, Spinner } from '@/components/ui';
 import { relTime, num } from '@/lib/format';
@@ -34,7 +34,10 @@ export function ProvidersSettings() {
 
 function AddProvider({ category, onClose }: { category: Category; onClose: () => void }) {
   const kinds = adaptersFor(category);
-  const [kind, setKind] = useState<ProviderKind>(kinds[0]?.kind ?? 'openai');
+  const presets = PRESETS.filter((x) => x.category === category);
+  const [choice, setChoice] = useState<string>(kinds[0]?.kind ?? 'openai');
+  const preset = presets.find((x) => x.id === choice);
+  const kind = preset?.kind ?? (choice as ProviderKind);
   const [name, setName] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [key, setKey] = useState('');
@@ -42,7 +45,10 @@ function AddProvider({ category, onClose }: { category: Category; onClose: () =>
   const a = adapter(kind);
   const save = () =>
     run(async () => {
-      const p = await providers.create({ kind, category, name: name || undefined, baseUrl: baseUrl || null });
+      const p = await providers.create({
+        kind, category, name: name || preset?.label, baseUrl: baseUrl || null, config: preset ? { customModels: [preset.model] } : undefined,
+      });
+      if (preset) await providers.update(p.id, { defaultModel: preset.model });
       if (key.trim()) await providers.addKey(p.id, key, 'Key 1');
       const t = await providers.test(p.id);
       if (t.ok) await providers.refreshModels(p.id).catch(() => undefined);
@@ -53,13 +59,14 @@ function AddProvider({ category, onClose }: { category: Category; onClose: () =>
     <Modal title={`Add ${CATEGORY_LABEL[category]} provider`} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || (a.needsBaseUrl && !baseUrl) || (!a.keyOptional && !key.trim())} onClick={() => void save()}>{busy ? <Spinner size={14} /> : null} Add & test</button></>}>
       <Field label="Provider">
-        <select className="select" value={kind} onChange={(e) => setKind(e.target.value as ProviderKind)}>
+        <select className="select" value={choice} onChange={(e) => setChoice(e.target.value)}>
           {kinds.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
+          {presets.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
         </select>
       </Field>
-      <Field label="Display name"><input className="input" value={name} placeholder={a.label} onChange={(e) => setName(e.target.value)} /></Field>
-      {(a.needsBaseUrl || kind === 'openai' || kind === 'anthropic') && (
-        <Field label={a.needsBaseUrl ? 'Base URL' : 'Base URL (optional)'} hint={a.needsBaseUrl ? 'e.g. https://openrouter.ai/api/v1, http://192.168.1.5:11434/v1 (Ollama), http://192.168.1.5:1234/v1 (LM Studio)' : `Default: ${a.defaultBaseUrl}`}>
+      <Field label="Display name"><input className="input" value={name} placeholder={preset?.label ?? a.label} onChange={(e) => setName(e.target.value)} /></Field>
+      {(a.needsBaseUrl || kind === 'openai' || kind === 'anthropic' || kind === 'xai') && (
+        <Field label={a.needsBaseUrl ? 'Base URL' : 'Base URL (optional)'} hint={a.needsBaseUrl ? 'e.g. https://openrouter.ai/api/v1, http://192.168.1.5:11434/v1 (Ollama), http://192.168.1.5:1234/v1 (LM Studio)' : `Default: ${a.defaultBaseUrl}${kind === 'xai' ? ' (https://api.x.ai/v1 also works)' : ''}`}>
           <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} autoCapitalize="off" autoCorrect="off" />
         </Field>
       )}
@@ -93,7 +100,7 @@ function ProviderCard({ p }: { p: ProviderConfig }) {
         <div style={{ marginTop: 12 }}>
           <SettingRow title="Enabled"><Toggle checked={p.enabled} onChange={(v) => void providers.update(p.id, { enabled: v })} /></SettingRow>
           <SettingRow title="Paid service" desc="Auto mode never uses paid providers without your approval."><Toggle checked={p.paid} onChange={(v) => void providers.update(p.id, { paid: v })} /></SettingRow>
-          {(a.needsBaseUrl || p.baseUrl) && (
+          {(a.needsBaseUrl || p.baseUrl || p.kind === 'xai') && (
             <SettingRow title="Base URL" desc={p.baseUrl ?? a.defaultBaseUrl}>
               <button className="btn sm" onClick={async () => { const u = await promptDialog('Base URL', p.baseUrl ?? ''); if (u !== null) await providers.update(p.id, { baseUrl: u || null }); }}><Pencil size={13} /></button>
             </SettingRow>
@@ -121,9 +128,19 @@ function ProviderCard({ p }: { p: ProviderConfig }) {
                 <span className="grow ellipsis">{m.displayName}</span>
                 {m.contextLength && <span className="faint">{num(m.contextLength)} ctx</span>}
                 <span className="faint tiny">{m.capabilities.join(', ')}</span>
+                {m.info?.custom === true && (
+                  <>
+                    <span className="badge">typed</span>
+                    <button className="btn icon sm ghost" aria-label={`Remove ${m.id}`} onClick={() => void run(() => providers.removeCustomModel(p.id, m.id))}><Trash2 size={13} /></button>
+                  </>
+                )}
               </div>
             ))}
           </div>
+          <button className="btn sm" style={{ marginTop: 8 }} disabled={busy} onClick={async () => {
+            const m = await promptDialog('Add a model ID', '', { placeholder: p.kind === 'xai' ? 'grok-build-0.1' : 'model-id', message: 'Use this when a model you have access to is missing from the list. It is sent exactly as typed.' });
+            if (m) await run(() => providers.addCustomModel(p.id, m), 'Model added');
+          }}><Plus size={13} /> Add model ID</button>
           <div className="row" style={{ marginTop: 12 }}>
             <a className="small" href={a.docsUrl} target="_blank" rel="noreferrer">Provider docs</a>
             <span className="grow" />

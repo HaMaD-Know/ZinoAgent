@@ -32,6 +32,14 @@ const GEMINI_LEVEL_PREF: Record<ConcreteEffort, string[]> = {
   maximum: ['high'],
 };
 
+const XAI_PREF: Record<ConcreteEffort, string[]> = {
+  minimal: ['none', 'low'],
+  low: ['low'],
+  medium: ['medium'],
+  high: ['high', 'medium'],
+  maximum: ['xhigh', 'high', 'medium'],
+};
+
 /** Default output budget per effort, clamped to the model's max output. */
 export function maxOutputFor(effort: ConcreteEffort, modelMax?: number): number {
   const table: Record<ConcreteEffort, number> = { minimal: 1024, low: 2048, medium: 8192, high: 16000, maximum: 32000 };
@@ -49,6 +57,12 @@ export function applyOpenAIEffort(effort: ConcreteEffort, s: EffortSupport): App
   if (s.kind !== 'openai_reasoning_effort') return { fields: {}, label: 'not supported by this model' };
   const lvl = nearestLevel(effort, s.levels, OPENAI_PREF);
   return lvl ? { fields: { reasoning_effort: lvl }, label: `reasoning_effort=${lvl}` } : { fields: {}, label: 'not supported' };
+}
+
+export function applyXaiEffort(effort: ConcreteEffort, s: EffortSupport): AppliedEffort {
+  if (s.kind !== 'xai_effort') return { fields: {}, label: 'not supported by this model' };
+  const lvl = nearestLevel(effort, s.levels, XAI_PREF);
+  return lvl ? { fields: { reasoning: { effort: lvl } }, label: `reasoning effort=${lvl}` } : { fields: {}, label: 'not supported' };
 }
 
 export function applyAnthropicEffort(effort: ConcreteEffort, s: EffortSupport, maxTokens: number): AppliedEffort {

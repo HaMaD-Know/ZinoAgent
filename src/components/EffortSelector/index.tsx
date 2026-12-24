@@ -18,6 +18,8 @@ export function effortSupportText(s: EffortSupport | undefined): string {
       return 'Sends an extended-thinking token budget and an output budget.';
     case 'gemini_budget':
       return `Sends thinkingBudget (${s.min}–${s.max}${s.canDisable ? ', 0 = off' : ''}) and an output budget.`;
+    case 'xai_effort':
+      return `Sends reasoning.effort (${s.levels.join(' / ')}) and an output token budget.`;
     case 'gemini_level':
       return `Sends thinkingLevel (${s.levels.join(' / ')}) and an output budget.`;
     default:

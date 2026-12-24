@@ -9,6 +9,7 @@ import { stabilityAdapter } from './adapters/stability';
 import { meshyAdapter } from './adapters/meshy';
 import { tripoAdapter } from './adapters/tripo';
 import { runwayAdapter } from './adapters/runway';
+import { GROK_BUILD_MODEL, xaiAdapter } from './adapters/xai';
 import { AppError } from '@/lib/errors';
 
 export const ADAPTERS: Record<ProviderKind, AnyAdapter> = {
@@ -20,7 +21,18 @@ export const ADAPTERS: Record<ProviderKind, AnyAdapter> = {
   meshy: meshyAdapter,
   tripo: tripoAdapter,
   runway: runwayAdapter,
+  xai: xaiAdapter,
 };
+
+/** Ready-made choices in “Add provider” that reuse an adapter with a preselected model. */
+export interface ProviderPreset {
+  id: string;
+  kind: ProviderKind;
+  category: Category;
+  label: string;
+  model: string;
+}
+export const PRESETS: ProviderPreset[] = [{ id: 'grok-build', kind: 'xai', category: 'chat', label: 'Grok Build', model: GROK_BUILD_MODEL }];
 
 export function adapter(kind: ProviderKind): BaseAdapter {
   const a = ADAPTERS[kind];

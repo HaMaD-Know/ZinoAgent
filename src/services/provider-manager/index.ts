@@ -49,6 +49,19 @@ export function maskKey(secret: string): string {
   return `${s.slice(0, 4)}…${s.slice(-4)}`;
 }
 
+const customModelIds = (p: ProviderConfig): string[] => (Array.isArray(p.config.customModels) ? (p.config.customModels as string[]) : []);
+
+/** Conservative guess for a typed model id: the basic ability of its category and no effort setting. */
+function defaultCustomModel(id: string, category: Category): ProviderModelInfo {
+  const capabilities: Record<Category, ProviderModelInfo['capabilities']> = {
+    chat: ['chat', 'toolCalling'],
+    image: ['image'],
+    threeD: ['textTo3D', 'imageTo3D'],
+    video: ['textToVideo', 'imageToVideo'],
+  };
+  return { id, displayName: id, capabilities: capabilities[category], effort: { kind: 'none', note: 'Typed model ID: its settings are not known.' } };
+}
+
 export const providers = {
   async list(category?: Category): Promise<ProviderConfig[]> {
     const rows = category
@@ -182,7 +195,14 @@ export const providers = {
 
   async refreshModels(id: string): Promise<StoredModel[]> {
     const p = await this.require(id);
-    const models = await adapter(p.kind).listModels(p, p.category);
+    const a = adapter(p.kind);
+    const listed = await a.listModels(p, p.category);
+    // Model ids the user typed stay available even when the provider's list omits them.
+    const unlisted = customModelIds(p).filter((c) => !listed.some((m) => m.id === c));
+    const models: ProviderModelInfo[] = [
+      ...listed,
+      ...unlisted.map((c) => ({ ...(a.customModel?.(c, p.category) ?? defaultCustomModel(c, p.category)), info: { custom: true } })),
+    ];
     const t = now();
     await db().transaction([
       { sql: 'DELETE FROM provider_models WHERE provider_id = ?', params: [id] },
@@ -193,9 +213,28 @@ export const providers = {
       })),
     ]);
     if (!p.defaultModel && models[0]) await this.update(id, { defaultModel: models[0].id });
-    await db().run(`UPDATE providers SET status='ok', status_message=?, last_tested_at=? WHERE id = ?`, [`${models.length} models`, t, id]);
+    await db().run(`UPDATE providers SET status='ok', status_message=?, last_tested_at=? WHERE id = ?`, [
+      `${listed.length} models${unlisted.length ? ` · not in this key’s list: ${unlisted.join(', ')}` : ''}`, t, id,
+    ]);
     events.emit('providers:changed', undefined);
     return models.map((m) => ({ ...m, providerId: id, fetchedAt: t }));
+  },
+
+  /** Adds a typed model id. It is used as typed; the provider decides whether the key may call it. */
+  async addCustomModel(id: string, modelId: string) {
+    const m = modelId.trim();
+    if (!m || /\s/.test(m)) throw new AppError('invalidArgument', 'Enter a model ID without spaces.');
+    const p = await this.require(id);
+    await this.update(id, { config: { ...p.config, customModels: [...new Set([...customModelIds(p), m])] } });
+    await this.refreshModels(id);
+  },
+  async removeCustomModel(id: string, modelId: string) {
+    const p = await this.require(id);
+    await this.update(id, {
+      config: { ...p.config, customModels: customModelIds(p).filter((m) => m !== modelId) },
+      ...(p.defaultModel === modelId ? { defaultModel: null } : {}),
+    });
+    await this.refreshModels(id);
   },
 
   async models(providerId?: string): Promise<StoredModel[]> {

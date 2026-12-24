@@ -8,7 +8,8 @@ export type ProviderKind =
   | 'stability'
   | 'meshy'
   | 'tripo'
-  | 'runway';
+  | 'runway'
+  | 'xai';
 
 export interface ProviderConfig {
   id: string;
@@ -36,6 +37,7 @@ export type EffortSupport =
   | { kind: 'anthropic_budget' }
   | { kind: 'gemini_budget'; min: number; max: number; canDisable: boolean }
   | { kind: 'gemini_level'; levels: string[] }
+  | { kind: 'xai_effort'; levels: string[] }
   /** Offline llama.cpp: effort maps to token budget, sampling, retrieval depth and verification passes. */
   | { kind: 'local' };
 
@@ -122,6 +124,8 @@ export interface BaseAdapter {
   /** Auth used to download authenticated job outputs. */
   downloadAuth?(p: ProviderConfig): import('@/native').HttpAuth | undefined;
   listModels(p: ProviderConfig, category: Category): Promise<ProviderModelInfo[]>;
+  /** What is known about a model id the user typed that the provider's list does not contain. */
+  customModel?(id: string, category: Category): ProviderModelInfo | null;
 }
 
 export interface ChatAdapter extends BaseAdapter {
