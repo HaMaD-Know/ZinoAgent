@@ -80,7 +80,7 @@ export const CATALOG: CatalogEntry[] = [
   },
   {
     id: 'trellis2-q4', category: 'threeD', name: 'TRELLIS.2 (GGUF, Q4)', format: 'gguf-gen',
-    description: 'Turns one picture into a detailed 3D model with a real texture. Much better than TripoSR, but far slower. Experimental on 8 GB. Downloads seven files.',
+    description: 'Turns one picture into a detailed 3D model with a real texture. Much finer shapes than TripoSR, but far slower, and colours can differ from the picture. Experimental on 8 GB. Downloads seven files.',
     hf: { repo: 'ilintar/trellis2-gguf', file: 'q4/shape_flow_512.gguf' }, approxBytes: 730_520_576,
     license: 'MIT; image encoder: DINOv3 License (Meta)', attribution: 'Microsoft; image encoder by Meta; GGUF by ilintar',
     extra: [

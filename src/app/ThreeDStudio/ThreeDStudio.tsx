@@ -84,7 +84,7 @@ export function ThreeDStudio() {
         {opts?.polycount && <Field label="Target polygons (optional)" hint={`${opts.polycount.min.toLocaleString()}–${opts.polycount.max.toLocaleString()}`}><input className="input" inputMode="numeric" value={poly} onChange={(e) => setPoly(e.target.value.replace(/\D/g, ''))} /></Field>}
         {opts?.steps && (
           <>
-            <Field label={`Steps: ${steps}`} hint="More steps = cleaner shapes, but slower. Few steps can leave holes."><input type="range" min={opts.steps.min} max={opts.steps.max} value={steps} onChange={(e) => setSteps(Number(e.target.value))} /></Field>
+            <Field label={`Steps: ${steps}`} hint="12 is the normal setting. Fewer is faster, but can leave parts missing."><input type="range" min={opts.steps.min} max={opts.steps.max} value={steps} onChange={(e) => setSteps(Number(e.target.value))} /></Field>
             <Field label="Texture size"><Seg value={String(texSize)} onChange={(v) => setTexSize(Number(v) as ThreeDParams['textureResolution'])} options={opts.textureResolutions.map((n) => ({ value: String(n), label: `${n} px` }))} /></Field>
           </>
         )}

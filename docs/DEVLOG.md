@@ -52,4 +52,7 @@ The user decided on a full remake following the master specification. The SwiftU
 - **ZinoGen** (`native/zinogen`): one framework with stable-diffusion.cpp for images and Wan video, and a new C++/ggml port of TripoSR. The Python original was run on the same picture to check the port.
 - **Model sets:** files are recognised by tensor names and shapes, because labels in model files are often missing. New tables `model_files` and `model_components`.
 - **Correction:** 3.0 said that no on-device 3D or video model can run on iPadOS. That was too strong. Engines for GGUF files exist; what limits them on 8 GB is memory and speed.
-- **TRELLIS.2:** not included. Its memory use at the lowest setting is still being measured.
+- **TRELLIS.2** (`native/zinotrellis`): the plan expected it to be too big, because it peaked at 5.6 GB on a Mac with textures. With Q4 files at 512 resolution, loading one network at a time, it peaked at 2.0 GB here, so it is included.
+  - `compute.cpp` replaces one file of trellis.cpp to run every calculation in short pieces. That makes Cancel work inside a step and keeps GPU jobs short.
+  - Same picture, seed and settings as the original program: identical vertices and triangle count.
+  - With 2 steps the test chair had large missing parts. With the normal 12 steps it was complete.

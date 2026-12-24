@@ -72,7 +72,7 @@ export const FAMILIES = {
   wan22TI2V: wan('Wan 2.2 text/image → video 5B', { imageInput: 'optional', fps: 24, flowShift: 5, workBytes: 1.2 * GB, parts: [{ role: 't5', kind: 'umt5', hint: 'umt5-xxl' }, vae('wan22', 'wan2.2_vae')] }),
   triposr: { label: 'TripoSR', category: 'threeD', workBytes: 0.9 * GB, sizes: [], imageInput: 'required', parts: [] },
   trellis2: {
-    label: 'TRELLIS.2', category: 'threeD', workBytes: 1 * GB, sizes: [], imageInput: 'required', steps: { min: 4, max: 25, default: 12 },
+    label: 'TRELLIS.2', category: 'threeD', workBytes: 1.4 * GB, sizes: [], imageInput: 'required', steps: { min: 4, max: 25, default: 12 },
     parts: [
       { role: 'imageEncoder', kind: 'dinov3', hint: 'dinov3' }, { role: 'structure', kind: 'trellis2', hint: 'ss_flow' }, { role: 'structureDecoder', kind: 'trellis2', hint: 'ss_dec' },
       { role: 'shapeDecoder', kind: 'trellis2', hint: 'shape_dec' }, { role: 'texture', kind: 'trellis2', hint: 'tex_flow_512' }, { role: 'textureDecoder', kind: 'trellis2', hint: 'tex_dec' },
