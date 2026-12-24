@@ -60,7 +60,7 @@ ios/              Capacitor 8 SPM Xcode project (deployment target 17.0)
 | ZinoFiles | document picker, security-scoped bookmarks (stale refresh), NSFileCoordinator, path-boundary checks, trash, SHA-256, PDFKit text, app storage, share sheet |
 | ZinoLlama | llama.cpp b12020 C API: streaming GGUF header reader, load/unload, chat templates, streaming generation, cancel, exact token counts, benchmark |
 | ZinoDiffusion | Apple ml-stable-diffusion 1.1.1: SD/SDXL, txt2img, img2img, progress, cancel |
-| ZinoGgufGen | GGUF/safetensors images, video and 3D through `ZinoGen.framework` (`native/zinogen`): inspect, generate with progress and measured memory, cancel. Loads a model for one generation and frees it. Background removal with Vision, MP4 with AVFoundation |
+| ZinoGgufGen | GGUF/safetensors images, video and 3D through `ZinoGen.framework` (`native/zinogen`) and `ZinoTrellis.framework` (`native/zinotrellis`): inspect, generate with progress and measured memory, cancel. Loads a model for one generation and frees it. Background removal with Vision, MP4 with AVFoundation |
 | ZinoGenModels | explains why other 3D/video model packages cannot run |
 | ZinoDownload | resumable downloads, size + SHA-256 verification, zip extraction |
 | ZinoBrowser | WKWebView overlay per chat, readable text, links, find, snapshot, local folder preview |

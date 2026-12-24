@@ -22,7 +22,7 @@ type Tab = Category | 'resources';
 const NOTES: Record<Category, string> = {
   chat: 'GGUF models run with llama.cpp and Metal. Pick Q4_K_M/Q5_K_M quants of 1–8B models for an 8 GB iPad.',
   image: 'GGUF or safetensors models (Stable Diffusion 1.x, 2.x, XL, 3.x, SDXS, FLUX.1, FLUX.2 Klein, Z-Image) run on the GPU. Core ML Stable Diffusion folders run on the Neural Engine. Large models may not fit in 8 GB.',
-  threeD: 'TripoSR GGUF models turn a picture into a coloured 3D model on this iPad. With an on-device image model you can also start from text. Other 3D model types have no engine here yet and are refused with the reason.',
+  threeD: 'TripoSR (fast, simple) and TRELLIS.2 (slow, detailed, textured) GGUF models turn a picture into a 3D model on this iPad. With an on-device image model you can also start from text. Other 3D model types have no engine here yet and are refused with the reason.',
   video: 'Wan 2.1 and 2.2 GGUF models make short clips on this iPad. This is experimental: expect small, slow videos, and larger models will not fit in memory. A model needs its text encoder and VAE too; the catalog downloads everything.',
 };
 
