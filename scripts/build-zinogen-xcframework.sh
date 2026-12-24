@@ -42,7 +42,7 @@ fetch() {
 
 # framework <sdk> <name> <source dir> <symbol prefix> <cmake options...>
 framework() {
-  local sdk="$1" name="$2" src="$ROOT/native/$3" prefix="$4" platform="iPhoneOS"
+  local sdk="$1" name="$2" header="$3" src="$ROOT/native/$3" prefix="$4" platform="iPhoneOS"
   shift 4
   [[ "$sdk" == iphonesimulator ]] && platform="iPhoneSimulator"
   local build="$WORK/$name-$sdk" fw="$WORK/slices/$sdk/$name.framework"
@@ -55,8 +55,8 @@ framework() {
   mkdir -p "$fw/Headers" "$fw/Modules" "$fw/licenses"
   cp "$(find "$build" -type f -path "*$name.framework*" -name "$name" | head -1)" "$fw/$name"
   strip -x "$fw/$name"
-  cp "$src/$3.h" "$fw/Headers/"
-  printf 'framework module %s {\n  header "%s.h"\n  export *\n}\n' "$name" "$3" > "$fw/Modules/module.modulemap"
+  cp "$src/$header.h" "$fw/Headers/"
+  printf 'framework module %s {\n  header "%s.h"\n  export *\n}\n' "$name" "$header" > "$fw/Modules/module.modulemap"
   cat > "$fw/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -85,6 +85,8 @@ slice() {
   framework "$1" ZinoTrellis zinotrellis zt -DZT_DIR="$TRELLIS" -DZT_COMMIT="${TRELLIS_COMMIT:0:10}"
   cp "$TRELLIS/LICENSE" "$WORK/slices/$1/ZinoTrellis.framework/licenses/trellis.cpp.txt"
   cp "$TRELLIS/thirdparty/ggml/LICENSE" "$WORK/slices/$1/ZinoTrellis.framework/licenses/ggml.txt"
+  cp "$TRELLIS/thirdparty/meshoptimizer/LICENSE.md" "$WORK/slices/$1/ZinoTrellis.framework/licenses/meshoptimizer.txt"
+  sed -n '1,/\*\//p' "$TRELLIS/thirdparty/xatlas/xatlas.h" > "$WORK/slices/$1/ZinoTrellis.framework/licenses/xatlas.txt"
   framework "$1" ZinoGen zinogen zg -DZG_SD_DIR="$SD" -DZG_SD_COMMIT="${SD_COMMIT:0:10}"
   cp "$SD/LICENSE" "$WORK/slices/$1/ZinoGen.framework/licenses/stable-diffusion.cpp.txt"
   cp "$SD/ggml/LICENSE" "$WORK/slices/$1/ZinoGen.framework/licenses/ggml.txt"
