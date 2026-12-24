@@ -98,7 +98,7 @@ async function mcpClient(p: Plugin): Promise<Client> {
   const existing = clients.get(p.id);
   if (existing) return existing;
   if (!p.mcp) throw new AppError('invalidArgument', 'MCP server URL missing.');
-  const client = new Client({ name: 'ZinoAgent', version: '3.0.0' });
+  const client = new Client({ name: 'ZinoAgent', version: '3.1.0' });
   const tr = new StreamableHTTPClientTransport(new URL(p.mcp.url), { fetch: nativeFetch(authFor(p)) });
   await client.connect(tr);
   clients.set(p.id, client);
