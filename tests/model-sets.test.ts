@@ -158,6 +158,7 @@ describe('on-device generation', () => {
     expect(closestSize(FAMILIES.sdxl.sizes, 576, 1024)).toEqual({ w: 832, h: 1216 });
     expect([videoFrames(1, 16), videoFrames(5, 16), videoFrames(1, 24)]).toEqual([17, 81, 25]);
     expect(stageProgress('video', 'loading', 5, 5).value).toBeNull();
+    expect(stageProgress('video', 'tiling', 1, 2)).toEqual({ value: expect.closeTo(0.91), text: 'Decoding the frames…' });
     expect(stageProgress('mesh', 'shape', 8, 16).text).toContain('shape');
   });
 });

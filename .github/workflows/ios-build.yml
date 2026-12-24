@@ -21,6 +21,10 @@ on:
         type: choice
         default: all
         options: [all, simulator, unsigned-device, development-ipa, distribution-ipa]
+      increased_memory:
+        description: 'Signed IPA only: request the higher app memory limit (your provisioning profile must include it)'
+        type: boolean
+        default: false
 
 concurrency:
   group: zinoagent-ios-${{ github.ref }}
@@ -230,6 +234,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           BUNDLE_ID: ${{ secrets.IOS_BUNDLE_IDENTIFIER || 'com.zinoagent.app' }}
           EXPORT_METHOD_SECRET: ${{ secrets.IOS_EXPORT_METHOD }}
+          INCREASED_MEMORY: ${{ github.event.inputs.increased_memory || 'false' }}
         run: |
           set -euo pipefail
           if [[ -z "$IOS_CERT_P12_B64" || -z "$IOS_PROFILE_B64" || -z "$APPLE_TEAM_ID" ]]; then
@@ -252,8 +257,15 @@ jobs:
           cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           METHOD="development"; IDENTITY="Apple Development"
           if [[ "$BUILD_MODE" == "distribution-ipa" ]]; then METHOD="${EXPORT_METHOD_SECRET:-release-testing}"; IDENTITY="Apple Distribution"; fi
+          EXTRA=()
+          if [[ "$INCREASED_MEMORY" == "true" ]]; then
+            /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.kernel.increased-memory-limit' /dev/stdin <<< "$PROFILE_PLIST" >/dev/null 2>&1 \
+              || { echo "::error::Your provisioning profile does not include the Increased Memory Limit capability. Enable it on the App ID, make a new profile, or turn the option off."; exit 1; }
+            /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.kernel.increased-memory-limit bool true' "$GITHUB_WORKSPACE/ios/App/ZinoMemory.entitlements"
+            EXTRA+=(CODE_SIGN_ENTITLEMENTS=ZinoMemory.entitlements)
+          fi
           set -o pipefail
-          xcodebuild archive -project "$PROJECT" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+          xcodebuild archive ${EXTRA[@]+"${EXTRA[@]}"} -project "$PROJECT" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -archivePath "$GITHUB_WORKSPACE/build/ZinoAgent-signed.xcarchive" -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$DERIVED_DATA/SourcePackages" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" CODE_SIGN_IDENTITY="$IDENTITY" \

@@ -103,8 +103,8 @@ const label: Record<GenCategory, string> = { image: 'Image', threeD: '3D model',
 /** Share of the whole job each engine stage takes, and what to show for it. */
 const STAGES: Record<'image' | 'video' | 'mesh', Record<string, [number, number, string]>> = {
   mesh: { 'removing background': [0, 0.03, 'Finding the subject'], loading: [0.03, 0.1, 'Loading the 3D model'], 'reading picture': [0.1, 0.15, 'Reading the picture'], shape: [0.15, 0.6, 'Building the shape'], surface: [0.6, 0.92, 'Making the surface'], colour: [0.92, 1, 'Adding colours'] },
-  image: { loading: [0, 0.1, 'Loading'], sampling: [0.1, 0.9, 'Step'], vae_decode: [0.9, 1, 'Decoding the picture'] },
-  video: { loading: [0, 0.05, 'Loading'], sampling: [0.05, 0.85, 'Step'], vae_decode: [0.85, 0.97, 'Decoding the frames'], saving: [0.97, 1, 'Saving the video'] },
+  image: { loading: [0, 0.1, 'Loading'], sampling: [0.1, 0.9, 'Step'], vae_decode: [0.9, 1, 'Decoding the picture'], tiling: [0.9, 1, 'Decoding the picture'] },
+  video: { loading: [0, 0.05, 'Loading'], sampling: [0.05, 0.85, 'Step'], vae_decode: [0.85, 0.97, 'Decoding the frames'], tiling: [0.85, 0.97, 'Decoding the frames'], saving: [0.97, 1, 'Saving the video'] },
 };
 export function stageProgress(kind: 'image' | 'video' | 'mesh', stage: string, done: number, total: number): { value: number | null; text: string } {
   const s = STAGES[kind][stage];

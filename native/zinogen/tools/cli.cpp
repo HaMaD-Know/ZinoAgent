@@ -21,7 +21,7 @@ static std::string last_stage;
 static auto t0 = std::chrono::steady_clock::now();
 
 static bool on_progress(const char* stage, int64_t done, int64_t total, void*) {
-    if (stage != last_stage || done == total) {
+    if (stage != last_stage || done == total || last_stage == "sampling") {
         std::printf("[%6.1fs] %s %lld/%lld\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), stage, (long long)done, (long long)total);
         std::fflush(stdout);
         last_stage = stage;
