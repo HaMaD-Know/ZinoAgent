@@ -9,6 +9,8 @@ import { AppError } from '@/lib/errors';
 import { imageAdapter, threeDAdapter, videoAdapter } from '@/providers/registry';
 import { providers } from '../../provider-manager';
 import { assets } from '../../asset-manager';
+import { localModels } from '../../local-models';
+import { closestSize, localVideoOptions, localImageOptions } from '../../local-models/options';
 
 /** Studio model for a category; Auto resolves locally and never picks an unapproved online model. */
 async function studioModel(c: Exclude<Category, 'chat'>, prompt: string): Promise<{ ref: ModelRef; online: boolean; paid: boolean; name: string }> {
@@ -58,6 +60,7 @@ export const generationTools: ToolDef[] = [
         const opts = imageAdapter(p.kind).imageOptions(m.ref.modelId);
         if (opts.sizes?.length) size = opts.sizes.reduce((b, s) => (Math.abs(s.w / s.h - width / height) < Math.abs(b.w / b.h - width / height) ? s : b));
       }
+      if (!m.online) size = closestSize(localImageOptions(await localModels.get(m.ref.modelId)).sizes ?? [], width, height);
       const params: ImageParams = {
         prompt: String(a.prompt), negativePrompt: a.negative_prompt as string | undefined, mode: a.input_asset_id ? 'edit' : 'text',
         inputAssetId: a.input_asset_id as string | undefined, width: size.w, height: size.h, aspectRatio: ar, quality: 'auto', count: Math.min(4, Math.max(1, Number(a.count ?? 1))),
@@ -69,7 +72,7 @@ export const generationTools: ToolDef[] = [
   },
   {
     name: 'model3d_generate', title: 'Generate 3D model', source: 'threeD', renderer: 'model3d', tier: paidTier('threeD'),
-    description: 'Generate a 3D model (GLB) from text or an image with the model selected in 3D Studio. The result appears inline in the chat and can be edited with scene tools.',
+    description: 'Generate a 3D model (GLB) from text or an image with the model selected in 3D Studio (online or on this iPad). The result appears inline in the chat and can be edited with scene tools.',
     parameters: obj({
       prompt: str('Description of the object'), input_asset_id: str('Image asset for image-to-3D'),
       quality: str('Geometry detail', { enum: ['low', 'medium', 'high', 'ultra'] }), pbr: bool('Physically based materials'),
@@ -106,6 +109,11 @@ export const generationTools: ToolDef[] = [
         durations = o.durations;
         resolution = o.resolutions[0] ?? resolution;
         aspect = o.aspectRatios[0] ?? aspect;
+      } else {
+        const o = localVideoOptions(await localModels.get(m.ref.modelId));
+        durations = o.durations.length ? o.durations : durations;
+        resolution = o.resolutions[0] ?? resolution;
+        aspect = '';
       }
       const want = Number(a.duration_seconds ?? durations[0]);
       const duration = durations.reduce((b, d) => (Math.abs(d - want) < Math.abs(b - want) ? d : b), durations[0]);

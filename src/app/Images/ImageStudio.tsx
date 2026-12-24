@@ -7,7 +7,7 @@ import { generation, type ImageParams } from '@/services/generation';
 import { assets } from '@/services/asset-manager';
 import { requestApproval } from '@/services/permissions';
 import { imageOptionsFor, STUDIO_CHAT_ID } from '../Studio/options';
-import { ActiveTasks, History, InputImage, ResultActions, useStudioTasks } from '../Studio/shared';
+import { ActiveTasks, History, InputImage, LocalNotice, ResultActions, useStudioTasks } from '../Studio/shared';
 import { ImageView, AssetMeta } from '@/components/AssetView';
 import type { Asset } from '@/types';
 
@@ -40,6 +40,8 @@ export function ImageStudio() {
     if (opts?.qualities && !opts.qualities.includes(quality)) setQuality(opts.qualities[opts.qualities.length - 1] as ImageParams['quality']);
     if (opts?.aspectRatios && !opts.aspectRatios.includes(ratio)) setRatio(opts.aspectRatios[0]);
     setSize(0);
+    if (opts?.steps) setSteps(opts.steps.default);
+    if (opts?.guidance) setGuidance(opts.guidance.default);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opts]);
   useEffect(() => {
@@ -73,6 +75,7 @@ export function ImageStudio() {
       <div className="studio-panel">
         <Field label="Model"><ModelSelector category="image" value={ref} onChange={(r) => setModel('image', r)} /></Field>
         <ErrorBox error={optErr} />
+        <LocalNotice option={option} />
         {opts && opts.modes.length > 1 && (
           <Field label="Mode">
             <Seg value={mode} onChange={setMode} options={opts.modes.map((m) => ({ value: m, label: m === 'text' ? 'Text → Image' : m === 'image' ? 'Image → Image' : 'Edit' }))} />
@@ -89,8 +92,8 @@ export function ImageStudio() {
         {opts?.qualities && opts.qualities.length > 1 && <Field label="Quality"><Seg value={quality} onChange={(v) => setQuality(v as ImageParams['quality'])} options={opts.qualities.map((q) => ({ value: q as ImageParams['quality'], label: q }))} /></Field>}
         {opts?.steps && (
           <>
-            <Field label={`Steps: ${steps}`} hint="More steps = more detail, slower."><input type="range" min={10} max={60} value={steps} onChange={(e) => setSteps(Number(e.target.value))} /></Field>
-            <Field label={`Guidance: ${guidance}`}><input type="range" min={1} max={15} step={0.5} value={guidance} onChange={(e) => setGuidance(Number(e.target.value))} /></Field>
+            <Field label={`Steps: ${steps}`} hint="More steps = more detail, slower."><input type="range" min={opts.steps.min} max={opts.steps.max} value={steps} onChange={(e) => setSteps(Number(e.target.value))} /></Field>
+            {opts.guidance && <Field label={`Guidance: ${guidance}`} hint="How closely to follow the prompt."><input type="range" min={opts.guidance.min} max={opts.guidance.max} step={0.5} value={guidance} onChange={(e) => setGuidance(Number(e.target.value))} /></Field>}
             {mode === 'image' && <Field label={`Strength: ${strength}`}><input type="range" min={0.1} max={1} step={0.05} value={strength} onChange={(e) => setStrength(Number(e.target.value))} /></Field>}
           </>
         )}
@@ -116,7 +119,7 @@ export function ImageStudio() {
               <details className="small" style={{ maxWidth: 600 }}><summary>Generation details</summary><AssetMeta asset={sel} /></details>
             </div>
           ) : (
-            <Empty icon={<ImageIcon size={30} />} title="Image Studio">Generate with on-device Core ML Stable Diffusion or an online provider. Results are saved to Assets.</Empty>
+            <Empty icon={<ImageIcon size={30} />} title="Image Studio">Generate with an on-device model (Core ML or GGUF) or an online provider. Results are saved to Assets.</Empty>
           )}
         </div>
         <History kind="image" selected={sel?.id ?? null} onSelect={setSel} />

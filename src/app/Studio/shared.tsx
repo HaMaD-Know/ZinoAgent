@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { MessageSquare, Share2, Trash2, FolderDown, ImagePlus, X } from 'lucide-react';
 import type { Asset, Category, GenerationTask } from '@/types';
 import { useTasks } from '@/services/generation';
+import type { ModelOption } from '@/services/ai-router/models';
 import { assets } from '@/services/asset-manager';
 import { chatsRepo, messagesRepo } from '@/database/repos/chats';
 import { useFolders } from '@/services/file-manager';
@@ -16,6 +17,13 @@ import { scenes } from '@/services/scene';
 
 export function useStudioTasks(category: Exclude<Category, 'chat'>) {
   return useTasks(useShallow((s) => s.tasks.filter((t) => t.category === category)));
+}
+
+/** Honest status of an on-device model above the studio controls. */
+export function LocalNotice({ option }: { option: ModelOption | null }) {
+  if (option?.source !== 'offline' || !option.compatibility?.reasons.length) return null;
+  const ok = option.compatibility.status === 'compatible';
+  return <div className={`${ok ? 'info-box' : 'warn-box'} small`} style={{ marginBottom: 12 }}>{option.compatibility.reasons.join(' ')}</div>;
 }
 
 export function ActiveTasks({ tasks }: { tasks: GenerationTask[] }) {

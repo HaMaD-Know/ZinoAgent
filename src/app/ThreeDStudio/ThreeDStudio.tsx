@@ -8,7 +8,7 @@ import { assets } from '@/services/asset-manager';
 import { scenes, useScenes } from '@/services/scene';
 import { requestApproval } from '@/services/permissions';
 import { threeDOptionsFor, STUDIO_CHAT_ID } from '../Studio/options';
-import { ActiveTasks, History, InputImage, ResultActions, useStudioTasks } from '../Studio/shared';
+import { ActiveTasks, History, InputImage, LocalNotice, ResultActions, useStudioTasks } from '../Studio/shared';
 import { ThreeDEditor } from '@/components/ThreeDViewer';
 import type { Asset } from '@/types';
 import { Files, isNative } from '@/native';
@@ -28,13 +28,14 @@ export function ThreeDStudio() {
   const [poly, setPoly] = useState<string>('');
   const [pbr, setPbr] = useState(true);
   const [texture, setTexture] = useState(true);
+  const [cutOut, setCutOut] = useState(true);
   const doc = useScenes((s) => s.docs[SID]);
   const tasks = useStudioTasks('threeD');
   const { run, busy } = useAction();
   const [current, setCurrent] = useState<Asset | null>(null);
 
   useEffect(() => {
-    if (opts && !opts.modes.includes(mode)) setMode(opts.modes[0]);
+    if (opts?.modes.length && !opts.modes.includes(mode)) setMode(opts.modes[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opts]);
   useEffect(() => {
@@ -56,7 +57,7 @@ export function ThreeDStudio() {
       }
       await generation.start('threeD', option.ref, {
         prompt, mode, inputAssetId: mode === 'image' ? input ?? undefined : undefined, sourceAssetId: needsSource ? current?.id : undefined,
-        geometryQuality: quality, targetPolycount: poly ? Number(poly) : undefined, textureResolution: 2048, pbr, texture,
+        geometryQuality: quality, targetPolycount: poly ? Number(poly) : undefined, textureResolution: 2048, pbr, texture, removeBackground: opts?.removeBackground ? cutOut : undefined,
       });
     });
 
@@ -65,7 +66,7 @@ export function ThreeDStudio() {
       <div className="studio-panel">
         <Field label="Model"><ModelSelector category="threeD" value={ref} onChange={(r) => setModel('threeD', r)} /></Field>
         <ErrorBox error={error} />
-        {option?.source === 'offline' && <div className="warn-box small" style={{ marginBottom: 12 }}>{option.compatibility?.reasons.join(' ') || 'On-device 3D generation packages are experimental.'}</div>}
+        <LocalNotice option={option} />
         {opts && (
           <Field label="Mode">
             <Seg value={mode} onChange={setMode} options={opts.modes.map((m) => ({ value: m, label: m === 'text' ? 'Text' : m === 'image' ? 'Image' : m === 'refine' ? 'Refine' : 'Retexture', disabled: (m === 'refine' || m === 'retexture') && !current?.metadata.remoteJobId }))} />
@@ -73,13 +74,15 @@ export function ThreeDStudio() {
         )}
         {needsSource && <div className="small muted" style={{ marginBottom: 10 }}>Applies to the open model: {current?.name ?? '—'}</div>}
         {mode === 'image' && <Field label="Input image"><InputImage value={input} onChange={setInput} /></Field>}
-        <Field label={mode === 'retexture' ? 'Texture style' : 'Prompt'}><textarea className="input" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="e.g. a 1:64 scale die-cast muscle car, glossy red paint" /></Field>
+        <Field label={mode === 'retexture' ? 'Texture style' : mode === 'image' ? 'Name or description (optional)' : 'Prompt'}><textarea className="input" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="e.g. a 1:64 scale die-cast muscle car, glossy red paint" /></Field>
         <Field label="Geometry detail" hint="Higher detail = more polygons. ZinoAgent never lowers this on its own.">
           <Seg value={quality} onChange={setQuality} options={(['low', 'medium', 'high', 'ultra'] as const).map((q) => ({ value: q, label: q }))} />
         </Field>
         {opts?.polycount && <Field label="Target polygons (optional)" hint={`${opts.polycount.min.toLocaleString()}–${opts.polycount.max.toLocaleString()}`}><input className="input" inputMode="numeric" value={poly} onChange={(e) => setPoly(e.target.value.replace(/\D/g, ''))} /></Field>}
         {opts?.pbr && <SettingRow title="PBR materials" desc="Metallic/roughness/normal maps"><Toggle checked={pbr} onChange={setPbr} /></SettingRow>}
-        {mode === 'image' && <SettingRow title="Generate texture"><Toggle checked={texture} onChange={setTexture} /></SettingRow>}
+        {mode === 'image' && option?.source === 'online' && <SettingRow title="Generate texture"><Toggle checked={texture} onChange={setTexture} /></SettingRow>}
+        {opts?.removeBackground && <SettingRow title="Remove background" desc="Keeps only the main object. Pictures that are already cut out are left as they are."><Toggle checked={cutOut} onChange={setCutOut} /></SettingRow>}
+        {opts?.note && <div className="small muted" style={{ marginTop: 8 }}>{opts.note}</div>}
         <button className="btn primary" style={{ width: '100%', height: 42, marginTop: 10 }} disabled={busy || !option || (!prompt.trim() && mode !== 'image') || (mode === 'image' && !input)} onClick={() => void generate()}>
           <Wand2 size={16} /> Generate 3D model
         </button>

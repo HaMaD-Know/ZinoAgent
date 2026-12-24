@@ -6,8 +6,9 @@ import { uid, now } from '@/lib/id';
 import { events } from '@/lib/events';
 import { AppError, toAppError } from '@/lib/errors';
 import { requestJson } from '@/providers/transport';
-import { CATALOG, hfResolveUrl, hfTreeUrl, type CatalogEntry } from '../local-models/catalog';
-import { localModels } from '../local-models';
+import { CATALOG, catalogBytes, hfResolveUrl, hfTreeUrl, type CatalogEntry } from '../local-models/catalog';
+import { isWeightsFile, localModels } from '../local-models';
+import { modelSets } from '../local-models/sets';
 import { log } from '@/lib/log';
 
 export type DownloadState = 'queued' | 'downloading' | 'paused' | 'verifying' | 'extracting' | 'completed' | 'failed' | 'cancelled';
@@ -95,7 +96,9 @@ async function onState(id: string, state: DownloadState, error?: string, path?: 
       log.info('downloads', `Installed ${item.name}`);
     } catch (e) {
       const err = toAppError(e);
-      patchLocal(id, { state: 'failed', error: `Downloaded but could not be registered: ${err.message}` });
+      // An unusable multi-gigabyte file must not stay behind unseen.
+      if (isWeightsFile(item.destPath)) await Files.appDelete({ path: item.destPath }).catch(() => undefined);
+      patchLocal(id, { state: 'failed', error: `Downloaded, but it cannot be used: ${err.message}` });
       await persist(id, { state: 'failed', error: err.message });
     }
   }
@@ -109,23 +112,41 @@ export const downloads = {
   },
 
   async startCatalog(entry: CatalogEntry) {
+    const files = [{ name: entry.name, hf: entry.hf, license: entry.license }, ...(entry.extra ?? [])];
+    if (files.length === 1) return this.startCatalogFile(entry, files[0], 0);
+    const have = new Set((await modelSets.files()).map((f) => f.sourceUrl));
+    const active = new Set(useDownloads.getState().items.filter((d) => !['failed', 'cancelled', 'completed'].includes(d.state)).map((d) => d.url));
+    const todo = files.map((f, i) => ({ f, i, url: hfResolveUrl(f) })).filter((x) => !have.has(x.url) && !active.has(x.url));
+    if (!todo.length) throw new AppError('invalidArgument', 'All files of this model are already installed or downloading.');
+    const free = (await Files.appInfo()).freeBytes;
+    const need = catalogBytes(entry) * 1.05;
+    if (todo.length === files.length && free > 0 && need > free) throw new AppError('insufficientStorage', `Needs ${(need / 1e9).toFixed(1)} GB free; ${(free / 1e9).toFixed(1)} GB available.`);
+    let first: DownloadItem | undefined;
+    for (const { f, i } of todo) {
+      const d = await this.startCatalogFile(entry, f, i);
+      first ??= d;
+    }
+    return first!;
+  },
+
+  async startCatalogFile(entry: CatalogEntry, file: { name: string; hf: CatalogEntry['hf']; license: string }, index: number) {
     // Expected size + SHA-256 come from the publisher's repository metadata (Git LFS oid).
-    const tree = await requestJson<{ path: string; size: number; lfs?: { oid: string; size: number } }[]>({ url: hfTreeUrl(entry) }, 'Hugging Face');
-    const f = tree.find((x) => x.path === entry.hf.file);
-    if (!f) throw new AppError('notFound', `${entry.hf.file} is no longer in ${entry.hf.repo}.`);
+    const tree = await requestJson<{ path: string; size: number; lfs?: { oid: string; size: number } }[]>({ url: hfTreeUrl(file) }, 'Hugging Face');
+    const f = tree.find((x) => x.path === file.hf.file);
+    if (!f) throw new AppError('notFound', `${file.hf.file} is no longer in ${file.hf.repo}.`);
     const size = f.lfs?.size ?? f.size;
     const sha = f.lfs?.oid ?? null;
-    const ext = entry.unzip ? 'zip' : 'gguf';
+    const ext = entry.unzip ? 'zip' : file.hf.file.split('.').pop()!;
     const dir = `models/${entry.category}`;
-    const destPath = `${dir}/${entry.id}.${ext}`;
+    const destPath = `${dir}/${entry.id}${index ? `-${index}` : ''}.${ext}`;
     return this.start({
       category: entry.category,
-      name: entry.name,
-      url: hfResolveUrl(entry),
+      name: file.name,
+      url: hfResolveUrl(file),
       destPath,
       sha256: sha,
       totalBytes: size,
-      license: entry.license,
+      license: file.license,
       meta: { catalogId: entry.id, unzipTo: entry.unzip ? `${dir}/${entry.id}` : undefined, contextLength: entry.recommendedContext },
     });
   },
@@ -141,14 +162,15 @@ export const downloads = {
     const file = decodeURIComponent(u.pathname.split('/').pop() || 'model');
     const isZip = /\.zip$/i.test(file);
     if (category === 'chat' && !/\.gguf$/i.test(file)) throw new AppError('unsupportedFormat', 'Chat models must be .gguf files.');
-    if (category !== 'chat' && !isZip) throw new AppError('unsupportedFormat', 'Image/3D/video models must be a .zip of a compiled model folder.');
+    if (category !== 'chat' && !isZip && !isWeightsFile(file)) throw new AppError('unsupportedFormat', 'Image, 3D and video models must be a .gguf or .safetensors file, or a .zip of a Core ML folder.');
+    const ext = isZip ? 'zip' : /\.safetensors$/i.test(file) ? 'safetensors' : 'gguf';
     const id = uid('dl');
     const dir = `models/${category}`;
     return this.start({
       category,
       name: name || file,
       url,
-      destPath: `${dir}/${id}${isZip ? '.zip' : '.gguf'}`,
+      destPath: `${dir}/${id}.${ext}`,
       sha256: sha256?.trim().toLowerCase() || null,
       totalBytes: null,
       license: null,

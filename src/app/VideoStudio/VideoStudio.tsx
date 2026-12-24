@@ -7,7 +7,7 @@ import { generation, type VideoParams } from '@/services/generation';
 import { assets } from '@/services/asset-manager';
 import { requestApproval } from '@/services/permissions';
 import { videoOptionsFor, STUDIO_CHAT_ID } from '../Studio/options';
-import { ActiveTasks, History, InputImage, ResultActions, useStudioTasks } from '../Studio/shared';
+import { ActiveTasks, History, InputImage, LocalNotice, ResultActions, useStudioTasks } from '../Studio/shared';
 import { VideoView, AssetMeta } from '@/components/AssetView';
 import type { Asset } from '@/types';
 import { bytes } from '@/lib/format';
@@ -27,6 +27,7 @@ export function VideoStudio() {
   const [res, setRes] = useState('');
   const [ratio, setRatio] = useState('');
   const [fps, setFps] = useState(0);
+  const [steps, setSteps] = useState(0);
   const [sel, setSel] = useState<Asset | null>(null);
   const tasks = useStudioTasks('video');
   const free = useResources((s) => s.snapshot?.freeDiskBytes ?? 0);
@@ -34,11 +35,12 @@ export function VideoStudio() {
 
   useEffect(() => {
     if (!opts) return;
-    if (!opts.modes.includes(mode)) setMode(opts.modes[0]);
-    setDuration(opts.durations[0]);
+    if (opts.modes.length && !opts.modes.includes(mode)) setMode(opts.modes[0]);
+    setDuration(opts.durations[0] ?? 0);
     setRes(opts.resolutions[0] ?? '');
     setRatio(opts.aspectRatios[0] ?? '');
     setFps(opts.fps?.[0] ?? 0);
+    setSteps(opts.steps?.default ?? 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opts]);
   useEffect(() => {
@@ -56,7 +58,7 @@ export function VideoStudio() {
       }
       await generation.start('video', option.ref, {
         prompt, negativePrompt: opts?.negativePrompt ? neg || undefined : undefined, mode, inputAssetId: mode === 'image' ? input ?? undefined : undefined,
-        durationSeconds: duration, resolution: res, aspectRatio: ratio, fps: fps || undefined,
+        durationSeconds: duration, resolution: res, aspectRatio: ratio, fps: fps || undefined, steps: steps || undefined,
       });
     });
 
@@ -65,7 +67,7 @@ export function VideoStudio() {
       <div className="studio-panel">
         <Field label="Model"><ModelSelector category="video" value={ref} onChange={(r) => setModel('video', r)} /></Field>
         <ErrorBox error={error} />
-        {option?.source === 'offline' && <div className="warn-box small" style={{ marginBottom: 12 }}>{option.compatibility?.reasons.join(' ') || 'On-device video generation is experimental on an 8 GB iPad.'}</div>}
+        <LocalNotice option={option} />
         {opts && opts.modes.length > 1 && <Field label="Mode"><Seg value={mode} onChange={setMode} options={opts.modes.map((m) => ({ value: m, label: m === 'text' ? 'Text → Video' : 'Image → Video' }))} /></Field>}
         {opts?.modes.length === 1 && <div className="small muted" style={{ marginBottom: 10 }}>This model supports {opts.modes[0] === 'image' ? 'image → video' : 'text → video'} only.</div>}
         {mode === 'image' && <Field label="Start image"><InputImage value={input} onChange={setInput} /></Field>}
@@ -75,10 +77,11 @@ export function VideoStudio() {
         {opts && opts.resolutions.length > 1 && <Field label="Resolution"><Seg value={res} onChange={setRes} options={opts.resolutions.map((r) => ({ value: r, label: r }))} /></Field>}
         {opts && opts.aspectRatios.length > 1 && <Field label="Aspect ratio"><Seg value={ratio} onChange={setRatio} options={opts.aspectRatios.map((r) => ({ value: r, label: r }))} /></Field>}
         {opts?.fps && <Field label="Frame rate"><Seg value={fps} onChange={setFps} options={opts.fps.map((f) => ({ value: f, label: `${f} fps` }))} /></Field>}
+        {opts?.steps && <Field label={`Steps: ${steps}`} hint="More steps = cleaner motion, but slower. Start low to test."><input type="range" min={opts.steps.min} max={opts.steps.max} value={steps} onChange={(e) => setSteps(Number(e.target.value))} /></Field>}
         <button className="btn primary" style={{ width: '100%', height: 42 }} disabled={busy || !option || !prompt.trim() || (mode === 'image' && !input)} onClick={() => void generate()}>
           <Wand2 size={16} /> Generate video
         </button>
-        <div className="tiny faint" style={{ marginTop: 6 }}>Video jobs run at the provider and keep going if you leave this screen or the app restarts.</div>
+        <div className="tiny faint" style={{ marginTop: 6 }}>{option?.source === 'offline' ? 'Runs on this iPad. Keep ZinoAgent open: iPadOS stops GPU work when the app is in the background.' : 'Video jobs run at the provider and keep going if you leave this screen or the app restarts.'}</div>
       </div>
       <div className="studio-main">
         <ActiveTasks tasks={tasks} />
@@ -90,7 +93,7 @@ export function VideoStudio() {
               <details className="small"><summary>Generation details</summary><AssetMeta asset={sel} /></details>
             </div>
           ) : (
-            <Empty icon={<Film size={30} />} title="Video Studio">Generate short videos with Veo, Sora or Runway. Results are downloaded to Assets.</Empty>
+            <Empty icon={<Film size={30} />} title="Video Studio">Generate short videos online with Veo, Sora, Runway or Grok, or on this iPad with a Wan GGUF model. Results are saved to Assets.</Empty>
           )}
         </div>
         <History kind="video" selected={sel?.id ?? null} onSelect={setSel} />

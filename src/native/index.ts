@@ -5,6 +5,7 @@ import type {
   ZinoDownloadPlugin,
   ZinoFilesPlugin,
   ZinoGenModelsPlugin,
+  ZinoGgufGenPlugin,
   ZinoHTTPPlugin,
   ZinoKeychainPlugin,
   ZinoLlamaPlugin,
@@ -38,6 +39,9 @@ export const Diffusion = registerPlugin<ZinoDiffusionPlugin>('ZinoDiffusion', {
 });
 export const GenModels = registerPlugin<ZinoGenModelsPlugin>('ZinoGenModels', {
   web: () => unavailablePlugin<ZinoGenModelsPlugin>('Local 3D/video model runtime'),
+});
+export const GgufGen = registerPlugin<ZinoGgufGenPlugin>('ZinoGgufGen', {
+  web: () => unavailablePlugin<ZinoGgufGenPlugin>('On-device GGUF image, video and 3D generation', { runtimeInfo: async () => ({ compiledIn: false }) }),
 });
 export const Download = registerPlugin<ZinoDownloadPlugin>('ZinoDownload', {
   web: () => unavailablePlugin<ZinoDownloadPlugin>('Model downloads'),

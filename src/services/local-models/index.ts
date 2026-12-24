@@ -1,14 +1,16 @@
 import { db, j, pj } from '@/database/db';
 import { Diffusion, Files, GenModels, Llama, type GgufInfo, type DiffusionModelInfo, type GenPackageInfo } from '@/native';
-import type { Category, Compatibility } from '@/types';
+import { CATEGORY_LABEL, type Category, type Compatibility } from '@/types';
 import { uid, now } from '@/lib/id';
 import { events } from '@/lib/events';
-import { AppError } from '@/lib/errors';
+import { AppError, toAppError } from '@/lib/errors';
 import { ggufCompatibility, quantLabel, sizeCompatibility } from './compatibility';
 import { resourceManager, useResources } from '../resources';
 import { settingsNow } from '@/state/app';
+import { modelSets, type AddedFile } from './sets';
+import { family, ROLE_LABEL } from './roles';
 
-export type LocalFormat = 'gguf' | 'coreml-sd' | 'zino-package';
+export type LocalFormat = 'gguf' | 'coreml-sd' | 'zino-package' | 'gguf-gen';
 
 export interface LocalModel {
   id: string;
@@ -51,10 +53,19 @@ const toModel = (r: Row): LocalModel => ({
 
 const IMPORT_TYPES: Record<Category, string[]> = {
   chat: ['gguf'],
-  image: ['public.folder', 'zip'],
-  threeD: ['public.folder', 'zip'],
-  video: ['public.folder', 'zip'],
+  image: ['public.folder', 'zip', 'gguf'],
+  threeD: ['public.folder', 'zip', 'gguf'],
+  video: ['public.folder', 'zip', 'gguf'],
 };
+/** Files that go through the GGUF generation engine (Image, 3D and Video tabs). */
+export const isWeightsFile = (path: string) => /\.(gguf|safetensors)$/i.test(path);
+export const physicalMemory = () => memory().physical;
+
+function describeAdded(a: AddedFile, tab: Category): string {
+  if (!a.modelId) return `${a.file.name} added as ${ROLE_LABEL[a.file.role]}`;
+  const cat = family(a.file.kind).category;
+  return `${a.file.name} recognised as ${a.file.info.label}${cat === tab ? '' : `, listed under ${CATEGORY_LABEL[cat]}`}`;
+}
 
 function memory() {
   const s = useResources.getState().snapshot;
@@ -100,7 +111,12 @@ export const localModels = {
     return { format: 'zino-package', info: { ...g }, compatibility: { status, reasons: g.reasons }, name: g.name, size: g.sizeBytes };
   },
 
-  async register(category: Category, path: string, extra: { name?: string; license?: string | null; sourceUrl?: string | null; sha256?: string | null; contextLength?: number } = {}) {
+  /** Adds a model from app storage. Returns null when the file is only a part (text encoder, VAE…) of other models. */
+  async register(category: Category, path: string, extra: { name?: string; license?: string | null; sourceUrl?: string | null; sha256?: string | null; contextLength?: number } = {}): Promise<LocalModel | null> {
+    if (category !== 'chat' && isWeightsFile(path)) {
+      const { modelId } = await modelSets.addFile(path, extra, memory().physical);
+      return modelId ? this.get(modelId) : null;
+    }
     const ins = await this.inspect(category, path, extra.contextLength);
     const m: LocalModel = {
       id: uid('model'),
@@ -128,18 +144,21 @@ export const localModels = {
   },
 
   /** Imports user model files through the Files picker; they are copied into app-private storage. */
-  async importFromFiles(category: Category): Promise<LocalModel[]> {
-    const res = await Files.importFiles({ types: IMPORT_TYPES[category], destDir: `models/${category}`, multiple: category === 'chat', asDirectory: category !== 'chat' });
-    const out: LocalModel[] = [];
+  async importFromFiles(category: Category): Promise<string | null> {
+    const res = await Files.importFiles({ types: IMPORT_TYPES[category], destDir: `models/${category}`, multiple: true, asDirectory: category !== 'chat' });
+    const done: string[] = [];
     for (const f of res.files) {
       try {
-        out.push(await this.register(category, f.path, { name: f.name.replace(/\.(gguf|zip)$/i, '') }));
+        const name = f.name.replace(/\.(gguf|safetensors|zip)$/i, '');
+        if (category !== 'chat' && isWeightsFile(f.path)) done.push(describeAdded(await modelSets.addFile(f.path, { name }, memory().physical), category));
+        else done.push(`${(await this.register(category, f.path, { name }))?.name} imported and inspected`);
       } catch (e) {
         await Files.appDelete({ path: f.path }).catch(() => undefined);
-        throw e;
+        const err = toAppError(e);
+        throw new AppError(err.code, `${f.name}: ${err.message}${done.length ? ` (Added before it: ${done.join('. ')}.)` : ''}`);
       }
     }
-    return out;
+    return done.length ? `${done.join('. ')}.` : null;
   },
 
   async setConfig(id: string, config: LocalModel['config']) {
@@ -161,7 +180,13 @@ export const localModels = {
     const m = await this.get(id);
     if (!m) return;
     if (useResources.getState().loaded.some((l) => l.modelId === id)) await resourceManager.unload(m.category);
-    await Files.appDelete({ path: m.path }).catch(() => undefined);
+    if (m.format === 'gguf-gen') {
+      const own = await modelSets.exclusiveFiles(id);
+      await db().run('DELETE FROM models WHERE id = ?', [id]);
+      for (const f of own) await modelSets.deleteFile(f.id, memory().physical);
+    } else {
+      await Files.appDelete({ path: m.path }).catch(() => undefined);
+    }
     await db().run('DELETE FROM models WHERE id = ?', [id]);
     events.emit('models:changed', undefined);
   },
@@ -175,6 +200,7 @@ export const localModels = {
     const m = await this.get(id);
     if (!m) throw new AppError('notFound', 'Model not found.');
     if (m.compatibility.status === 'unsupported') throw new AppError('unsupportedModel', m.compatibility.reasons.join(' ') || 'This model is not supported on this device.');
+    if (m.format === 'gguf-gen') return this.makeRoom();
     if (this.isLoaded(id)) return;
     if (resourceManager.busy(m.category)) throw new AppError('invalidArgument', 'A generation is running with the current model. Cancel it first.');
     for (const c of resourceManager.conflicts(m.category, settingsNow().resources.oneHeavyModel)) await resourceManager.unload(c.category);
@@ -186,6 +212,11 @@ export const localModels = {
       throw new AppError('unsupportedModel', 'Local 3D/video packages are loaded per generation by their adapter.');
     }
     resourceManager.markLoaded({ category: m.category, modelId: m.id, name: m.name, estimatedRamBytes: m.compatibility.estimatedRamBytes ?? m.sizeBytes });
+  },
+
+  /** GGUF image/video/3D models load for each generation and need all the memory they can get. */
+  async makeRoom() {
+    await resourceManager.unloadAllExcept();
   },
 
   async unload(category: Category) {

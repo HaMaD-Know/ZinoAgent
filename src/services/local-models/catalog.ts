@@ -14,9 +14,11 @@ export interface CatalogEntry {
   approxBytes: number;
   license: string;
   attribution: string;
+  /** More files the model needs (text encoder, VAE). Files that are already installed are not downloaded again. */
+  extra?: { name: string; hf: { repo: string; file: string }; approxBytes: number; license: string }[];
   /** Archive that must be extracted after download (Core ML packages). */
   unzip?: boolean;
-  format: 'gguf' | 'coreml-sd';
+  format: 'gguf' | 'coreml-sd' | 'gguf-gen';
   recommendedContext?: number;
 }
 
@@ -58,7 +60,38 @@ export const CATALOG: CatalogEntry[] = [
     approxBytes: 1_141_379_936, unzip: true,
     license: 'CreativeML Open RAIL++-M', attribution: 'Stability AI; Core ML conversion by Apple',
   },
+  {
+    id: 'sd15-q8', category: 'image', name: 'Stable Diffusion 1.5 (GGUF, Q8)', format: 'gguf-gen',
+    description: 'Classic image model in one file. 512×512, text → image and image → image. Also makes the picture for text → 3D.',
+    hf: { repo: 'second-state/stable-diffusion-v1-5-GGUF', file: 'stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf' }, approxBytes: 1_763_578_176,
+    license: 'CreativeML Open RAIL-M', attribution: 'Runway / CompVis; GGUF by Second State',
+  },
+  {
+    id: 'sdxs-512-q8', category: 'image', name: 'SDXS 512 (GGUF, Q8, one step)', format: 'gguf-gen',
+    description: 'Very fast one-step image model. Lower quality; good for a first test and for quick 3D ideas.',
+    hf: { repo: 'concedo/sdxs-512-tinySDdistilled-GGUF', file: 'sdxs-512-tinySDdistilled_Q8_0.gguf' }, approxBytes: 682_847_200,
+    license: 'OpenRAIL++', attribution: 'IDKiro (SDXS); GGUF by concedo',
+  },
+  {
+    id: 'triposr-q8', category: 'threeD', name: 'TripoSR (GGUF, Q8)', format: 'gguf-gen',
+    description: 'Turns one picture into a coloured 3D model (GLB). Best with a single, clear object. Simple shapes and soft colours, no detailed textures.',
+    hf: { repo: 'oxide-lab/TripoSR-GGUF', file: 'triposr-q8_0.gguf' }, approxBytes: 449_715_456,
+    license: 'MIT', attribution: 'Stability AI and Tripo AI; GGUF by oxide-lab',
+  },
+  {
+    id: 'wan21-13b-q4', category: 'video', name: 'Wan 2.1 text → video 1.3B (GGUF, Q4)', format: 'gguf-gen',
+    description: 'Short, small, slow clips. Experimental on 8 GB: start with 1 second and few steps. Downloads three files.',
+    hf: { repo: 'samuelchristlie/Wan2.1-T2V-1.3B-GGUF', file: 'Wan2.1-T2V-1.3B-Q4_K_M.gguf' }, approxBytes: 982_716_640,
+    license: 'Apache-2.0', attribution: 'Wan-AI (Alibaba); GGUF by samuelchristlie and city96, VAE by Comfy-Org',
+    extra: [
+      { name: 'UMT5-XXL text encoder (Q3)', hf: { repo: 'city96/umt5-xxl-encoder-gguf', file: 'umt5-xxl-encoder-Q3_K_S.gguf' }, approxBytes: 2_858_489_696, license: 'Apache-2.0' },
+      { name: 'Wan 2.1 VAE', hf: { repo: 'Comfy-Org/Wan-2.1', file: 'split_files/vae/wan_2.1_vae.safetensors' }, approxBytes: 253_815_318, license: 'Apache-2.0' },
+    ],
+  },
 ];
 
-export const hfResolveUrl = (e: CatalogEntry) => `https://huggingface.co/${e.hf.repo}/resolve/main/${encodeURIComponent(e.hf.file)}`;
-export const hfTreeUrl = (e: CatalogEntry) => `https://huggingface.co/api/models/${e.hf.repo}/tree/main`;
+type HfFile = Pick<CatalogEntry, 'hf'>;
+export const catalogBytes = (e: CatalogEntry) => e.approxBytes + (e.extra ?? []).reduce((s, x) => s + x.approxBytes, 0);
+export const hfResolveUrl = (e: HfFile) => `https://huggingface.co/${e.hf.repo}/resolve/main/${e.hf.file.split('/').map(encodeURIComponent).join('/')}`;
+/** Lists the folder that holds the file. */
+export const hfTreeUrl = (e: HfFile) => `https://huggingface.co/api/models/${e.hf.repo}/tree/main${e.hf.file.includes('/') ? `/${e.hf.file.split('/').slice(0, -1).join('/')}` : ''}`;

@@ -241,6 +241,62 @@ export interface GenPackageInfo {
   runnable: boolean;
 }
 
+/** Header of a .gguf / .safetensors file: tensor names with shapes in PyTorch order. */
+export interface GenFileInfo {
+  container: 'gguf' | 'safetensors';
+  architecture: string;
+  name?: string;
+  /** ggml type id holding most of the weights. */
+  mainType?: number;
+  sizeBytes: number;
+  tensors: Record<string, number[]>;
+}
+
+export interface GgufGenResult {
+  path: string;
+  seconds: number;
+  peakMemoryBytes: number;
+  width?: number;
+  height?: number;
+  seed?: number;
+  frames?: number;
+  fps?: number;
+  vertices?: number;
+  triangles?: number;
+}
+
+/** GGUF images, video (stable-diffusion.cpp) and 3D (TripoSR) through ZinoGen.framework. */
+export interface ZinoGgufGenPlugin {
+  runtimeInfo(): Promise<{ compiledIn: boolean; gpu?: boolean; engine?: string }>;
+  inspectFile(o: { path: string }): Promise<GenFileInfo>;
+  /** Loads the files, generates and frees everything again. */
+  generate(o: {
+    requestId: string;
+    kind: 'image' | 'video' | 'mesh';
+    /** File role → app-storage path. */
+    files: Record<string, string>;
+    gpu: boolean;
+    outputPath: string;
+    prompt?: string;
+    negativePrompt?: string;
+    width?: number;
+    height?: number;
+    steps?: number;
+    guidance?: number;
+    seed?: number;
+    initImagePath?: string;
+    strength?: number;
+    frames?: number;
+    fps?: number;
+    flowShift?: number;
+    /** 3D: surface grid 64-320. */
+    resolution?: number;
+    removeBackground?: boolean;
+  }): Promise<GgufGenResult>;
+  cancel(o: { requestId: string }): Promise<void>;
+  addListener(e: 'progress', f: (d: { requestId: string; stage: string; done: number; total: number }) => void): Promise<PluginListenerHandle>;
+}
+
 /** Local 3D / video model packages (zino-model.json manifest + Core ML assets). */
 export interface ZinoGenModelsPlugin {
   inspect(o: { path: string; kind: 'threeD' | 'video' }): Promise<GenPackageInfo>;

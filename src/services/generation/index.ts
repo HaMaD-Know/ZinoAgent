@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { db, j, pj } from '@/database/db';
-import { Diffusion, GenModels } from '@/native';
+import { Diffusion, GenModels, GgufGen, type GgufGenResult } from '@/native';
 import type { Asset, Category, GenerationTask, ModelRef, TaskStatus } from '@/types';
 import { uid, now } from '@/lib/id';
 import { events } from '@/lib/events';
@@ -10,7 +10,9 @@ import { providers } from '../provider-manager';
 import { imageAdapter, threeDAdapter, videoAdapter, adapter } from '@/providers/registry';
 import type { ImageRequest, JobStatus, ProviderConfig, ProviderImage, ThreeDRequest, VideoRequest } from '@/providers/types';
 import { assets } from '../asset-manager';
-import { localModels } from '../local-models';
+import { localModels, physicalMemory, type LocalModel } from '../local-models';
+import { modelSets, type SetInfo } from '../local-models/sets';
+import { closestSize, localImageOptions, localVideoOptions, MESH_RESOLUTION, setFamily, videoFrames } from '../local-models/options';
 import { resourceManager, useResources } from '../resources';
 import { sleep } from '@/providers/adapters/common';
 import { settingsNow } from '@/state/app';
@@ -43,6 +45,8 @@ export interface ThreeDParams {
   textureResolution: 512 | 1024 | 2048 | 4096;
   pbr: boolean;
   texture: boolean;
+  /** On-device models only: cut the subject out of the picture first. */
+  removeBackground?: boolean;
 }
 export interface VideoParams {
   prompt: string;
@@ -53,6 +57,9 @@ export interface VideoParams {
   resolution: string;
   aspectRatio: string;
   fps?: number;
+  /** On-device models only. */
+  steps?: number;
+  seed?: number;
 }
 export type GenParams = ImageParams | ThreeDParams | VideoParams;
 
@@ -92,6 +99,29 @@ async function inputImage(assetId?: string): Promise<ProviderImage | undefined> 
 }
 
 const label: Record<GenCategory, string> = { image: 'Image', threeD: '3D model', video: 'Video' };
+
+/** Share of the whole job each engine stage takes, and what to show for it. */
+const STAGES: Record<'image' | 'video' | 'mesh', Record<string, [number, number, string]>> = {
+  mesh: { 'removing background': [0, 0.03, 'Finding the subject'], loading: [0.03, 0.1, 'Loading the 3D model'], 'reading picture': [0.1, 0.15, 'Reading the picture'], shape: [0.15, 0.6, 'Building the shape'], surface: [0.6, 0.92, 'Making the surface'], colour: [0.92, 1, 'Adding colours'] },
+  image: { loading: [0, 0.1, 'Loading'], sampling: [0.1, 0.9, 'Step'], vae_decode: [0.9, 1, 'Decoding the picture'] },
+  video: { loading: [0, 0.05, 'Loading'], sampling: [0.05, 0.85, 'Step'], vae_decode: [0.85, 0.97, 'Decoding the frames'], saving: [0.97, 1, 'Saving the video'] },
+};
+export function stageProgress(kind: 'image' | 'video' | 'mesh', stage: string, done: number, total: number): { value: number | null; text: string } {
+  const s = STAGES[kind][stage];
+  const share = total > 0 ? Math.min(1, done / total) : 0;
+  if (!s) return { value: null, text: `${stage.replace(/_/g, ' ')}…` };
+  // Loading happens again before each stage (text encoder, model, VAE), so it must not move the bar.
+  const value = stage === 'loading' && kind !== 'mesh' ? null : s[0] + (s[1] - s[0]) * share;
+  return { value, text: stage === 'sampling' ? `Step ${done}/${total}` : `${s[2]}…` };
+}
+
+/** The image model for text → 3D: the one chosen in Image Studio if it is on the device, else any usable one. Never an online model. */
+export async function offlineImageModel(): Promise<LocalModel | null> {
+  const ref = settingsNow().studioModels.image;
+  const chosen = ref?.source === 'offline' ? await localModels.get(ref.modelId) : null;
+  if (chosen && chosen.compatibility.status !== 'unsupported') return chosen;
+  return (await localModels.list('image')).find((m) => m.compatibility.status !== 'unsupported') ?? null;
+}
 
 /** Local heavy tasks run one at a time; they also wait while the device is hot. */
 let localChain: Promise<unknown> = Promise.resolve();
@@ -158,7 +188,10 @@ export const generation = {
   async cancel(taskId: string) {
     controllers.get(taskId)?.abort();
     const t = this.get(taskId);
-    if (t?.modelRef.source === 'offline' && t.category === 'image') await Diffusion.cancel().catch(() => undefined);
+    if (t?.modelRef.source === 'offline' && t.status === 'running') {
+      await GgufGen.cancel({ requestId: t.id }).catch(() => undefined);
+      if (t.category !== 'video') await Diffusion.cancel().catch(() => undefined);
+    }
     if (t && (t.status === 'queued' || t.status === 'running')) {
       t.status = 'cancelled';
       t.message = 'Cancelled';
@@ -203,43 +236,144 @@ export const generation = {
     const m = await localModels.get(t.modelRef.modelId);
     if (!m) throw new AppError('notFound', 'The selected local model was deleted.');
     if (m.compatibility.status === 'unsupported') throw new AppError('unsupportedModel', m.compatibility.reasons.join(' '));
-    if (t.category === 'image') {
-      const p = t.params as unknown as ImageParams;
-      await localModels.load(m.id);
-      resourceManager.touch('image');
-      const off = Diffusion.addListener('progress', (d) => {
-        if (d.requestId !== t.id) return;
-        t.progress = d.step / Math.max(1, d.total);
-        t.message = `Step ${d.step}/${d.total}`;
-        void save(t);
-      });
-      try {
-        const out: Asset[] = [];
-        for (let i = 0; i < Math.max(1, p.count); i++) {
-          if (signal.aborted) break;
-          const seed = p.seed != null ? p.seed + i : Math.floor(Math.random() * 2 ** 31);
-          let initImagePath: string | undefined;
-          if (p.mode !== 'text' && p.inputAssetId) initImagePath = (await assets.get(p.inputAssetId))?.path;
-          const r = await Diffusion.generate({
-            requestId: t.id, prompt: p.prompt, negativePrompt: p.negativePrompt ?? '', steps: p.steps ?? 25, guidance: p.guidance ?? 7.5,
-            seed, initImagePath, strength: p.strength ?? 0.6, outputPath: `tmp/${t.id}-${i}.png`,
-          });
-          out.push(
-            await assets.fromAppFile(r.path, {
-              name: `${p.prompt.slice(0, 40) || 'image'}.png`, chatId: ctx.chatId, messageId: ctx.messageId, taskId: t.id,
-              metadata: { prompt: p.prompt, negativePrompt: p.negativePrompt, seed: r.seed, steps: p.steps ?? 25, guidance: p.guidance ?? 7.5, model: m.name, source: 'offline', width: r.width, height: r.height },
-            }, true),
-          );
-        }
-        return out;
-      } finally {
-        (await off).remove();
-      }
-    }
-    // 3D / video local packages: only runnable packages get here (inspect() marks others unsupported).
+    if (t.category === 'image') return this.localImages(t, m, t.params as unknown as ImageParams, signal, ctx);
+    if (m.format === 'gguf-gen') return t.category === 'threeD' ? this.localMesh(t, m, signal, ctx) : this.localVideo(t, m, ctx);
+    // Packages without an engine: the plugin explains why they cannot run.
     const r = await GenModels.generate({ path: m.path, kind: t.category === 'threeD' ? 'threeD' : 'video', params: t.params, outputPath: `tmp/${t.id}` });
     const name = t.category === 'threeD' ? 'model.glb' : 'video.mp4';
     return [await assets.fromAppFile(r.path, { name, chatId: ctx.chatId, messageId: ctx.messageId, taskId: t.id, metadata: { ...t.params, model: m.name, source: 'offline' } }, true)];
+  },
+
+  /** One run of the GGUF engine, with progress, a helpful GPU hint and the measured time and memory. */
+  async runGguf(t: GenerationTask, m: LocalModel, o: Omit<Parameters<typeof GgufGen.generate>[0], 'requestId' | 'files' | 'gpu'>, span: [number, number] = [0, 1]): Promise<GgufGenResult> {
+    await localModels.load(m.id);
+    const gpu = m.config.gpu !== false;
+    const off = GgufGen.addListener('progress', (d) => {
+      if (d.requestId !== t.id || t.status !== 'running') return;
+      const p = stageProgress(o.kind, d.stage, d.done, d.total);
+      if (p.value != null) t.progress = span[0] + (span[1] - span[0]) * p.value;
+      t.message = p.text;
+      void save(t);
+    });
+    try {
+      const r = await GgufGen.generate({ ...o, requestId: t.id, files: await modelSets.paths(m.id), gpu });
+      await modelSets.recordRun(m.id, { seconds: r.seconds, peakMemoryBytes: r.peakMemoryBytes, gpu: gpu ? 1 : 0, measuredAt: now() }, physicalMemory());
+      return r;
+    } catch (e) {
+      const err = toAppError(e);
+      if (gpu && !['cancelled', 'notFound', 'invalidArgument', 'insufficientStorage'].includes(err.code))
+        throw new AppError(err.code, `${err.message} You can turn off “Use GPU” for this model in Models and try again; that is slower.`);
+      throw err;
+    } finally {
+      (await off).remove();
+    }
+  },
+
+  /** Picture → 3D. With only a prompt, an on-device image model makes the picture first. */
+  async localMesh(t: GenerationTask, m: LocalModel, signal: AbortSignal, ctx: GenContext): Promise<Asset[]> {
+    const p = t.params as unknown as ThreeDParams;
+    let picture = p.mode === 'image' && p.inputAssetId ? await assets.get(p.inputAssetId) : null;
+    if (p.mode === 'image' && !picture) throw new AppError('notFound', 'The input image no longer exists.');
+    let start = 0;
+    if (!picture) {
+      const im = await offlineImageModel();
+      if (!im) throw new AppError('unsupportedModel', `${m.name} builds 3D models from a picture. Add a picture, or install an on-device image model to start from text.`);
+      const { sizes } = localImageOptions(im);
+      const size = closestSize(sizes ?? [], 512, 512);
+      const image: ImageParams = {
+        prompt: `${p.prompt}, single object, centered, whole object visible, plain white background, soft even light`, negativePrompt: 'cropped, multiple objects, text, busy background',
+        mode: 'text', width: size.w, height: size.h, aspectRatio: '1:1', quality: 'auto', count: 1,
+      };
+      start = 0.5;
+      picture = (await this.localImages(t, im, image, signal, ctx, [0, start]))[0];
+      if (signal.aborted || !picture) throw new AppError('cancelled', 'Cancelled');
+    }
+    const r = await this.runGguf(t, m, {
+      kind: 'mesh', initImagePath: picture.path, resolution: MESH_RESOLUTION[p.geometryQuality] ?? 192, removeBackground: p.removeBackground !== false, outputPath: `tmp/${t.id}.glb`,
+    }, [start, 1]);
+    const model = await assets.fromAppFile(r.path, {
+      name: `${(p.prompt || picture.name.replace(/\.[^.]+$/, '')).slice(0, 40) || 'model'}.glb`, chatId: ctx.chatId, messageId: ctx.messageId, taskId: t.id,
+      metadata: { ...t.params, model: m.name, source: 'offline', sourceImageAssetId: picture.id, vertices: r.vertices, triangles: r.triangles, seconds: Math.round(r.seconds) },
+    }, true);
+    return start ? [model, picture] : [model];
+  },
+
+  async localVideo(t: GenerationTask, m: LocalModel, ctx: GenContext): Promise<Asset[]> {
+    const p = t.params as unknown as VideoParams;
+    const f = setFamily(m)!;
+    const opts = localVideoOptions(m);
+    if (!opts.modes.includes(p.mode)) throw new AppError('unsupportedFeature', `${m.name} supports ${opts.modes[0] === 'image' ? 'image → video' : 'text → video'} only.`);
+    const [w, h] = p.resolution.split('x').map(Number);
+    const size = closestSize(f.sizes, w || f.sizes[0].w, h || f.sizes[0].h);
+    const fps = f.fps ?? 16;
+    const seed = p.seed ?? Math.floor(Math.random() * 2 ** 31);
+    const steps = p.steps ?? f.steps?.default;
+    const init = p.mode === 'image' && p.inputAssetId ? await assets.get(p.inputAssetId) : null;
+    if (p.mode === 'image' && !init) throw new AppError('notFound', 'The input image no longer exists.');
+    const r = await this.runGguf(t, m, {
+      kind: 'video', prompt: p.prompt, negativePrompt: p.negativePrompt, width: size.w, height: size.h, frames: videoFrames(p.durationSeconds, fps), fps, steps,
+      guidance: f.guidance?.default, flowShift: f.flowShift, seed, initImagePath: init?.path, outputPath: `tmp/${t.id}.mp4`,
+    });
+    return [await assets.fromAppFile(r.path, {
+      name: `${p.prompt.slice(0, 40) || 'video'}.mp4`, chatId: ctx.chatId, messageId: ctx.messageId, taskId: t.id,
+      metadata: { ...t.params, resolution: `${r.width}x${r.height}`, frames: r.frames, fps: r.fps, seed, steps, model: m.name, source: 'offline', seconds: Math.round(r.seconds) },
+    }, true)];
+  },
+
+  async localImages(t: GenerationTask, m: LocalModel, p: ImageParams, signal: AbortSignal, ctx: GenContext, span: [number, number] = [0, 1]): Promise<Asset[]> {
+    if (m.format === 'gguf-gen') {
+      const opts = localImageOptions(m);
+      const size = closestSize(opts.sizes ?? [], p.width, p.height);
+      const steps = p.steps ?? opts.steps?.default;
+      const guidance = p.guidance ?? opts.guidance?.default;
+      const init = p.mode !== 'text' && p.inputAssetId ? await assets.get(p.inputAssetId) : null;
+      if (p.mode !== 'text' && !opts.modes.includes('image')) throw new AppError('unsupportedFeature', `${m.name} (${(m.info as unknown as SetInfo).familyLabel}) makes images from text only.`);
+      const n = Math.max(1, p.count);
+      const out: Asset[] = [];
+      for (let i = 0; i < n && !signal.aborted; i++) {
+        const seed = p.seed != null ? p.seed + i : Math.floor(Math.random() * 2 ** 31);
+        const at = (x: number) => span[0] + ((span[1] - span[0]) * x) / n;
+        const r = await this.runGguf(t, m, {
+          kind: 'image', prompt: p.prompt, negativePrompt: opts.negativePrompt ? p.negativePrompt : undefined, width: size.w, height: size.h, steps, guidance, seed,
+          initImagePath: init?.path, strength: p.strength ?? 0.6, outputPath: `tmp/${t.id}-${i}.png`,
+        }, [at(i), at(i + 1)]);
+        out.push(await assets.fromAppFile(r.path, {
+          name: `${p.prompt.slice(0, 40) || 'image'}.png`, chatId: ctx.chatId, messageId: ctx.messageId, taskId: t.id,
+          metadata: { prompt: p.prompt, negativePrompt: p.negativePrompt, seed, steps, guidance, model: m.name, source: 'offline', width: r.width, height: r.height, seconds: Math.round(r.seconds) },
+        }, true));
+      }
+      return out;
+    }
+    await localModels.load(m.id);
+    resourceManager.touch('image');
+    const off = Diffusion.addListener('progress', (d) => {
+      if (d.requestId !== t.id) return;
+      t.progress = span[0] + ((span[1] - span[0]) * d.step) / Math.max(1, d.total);
+      t.message = `Step ${d.step}/${d.total}`;
+      void save(t);
+    });
+    try {
+      const out: Asset[] = [];
+      for (let i = 0; i < Math.max(1, p.count); i++) {
+        if (signal.aborted) break;
+        const seed = p.seed != null ? p.seed + i : Math.floor(Math.random() * 2 ** 31);
+        let initImagePath: string | undefined;
+        if (p.mode !== 'text' && p.inputAssetId) initImagePath = (await assets.get(p.inputAssetId))?.path;
+        const r = await Diffusion.generate({
+          requestId: t.id, prompt: p.prompt, negativePrompt: p.negativePrompt ?? '', steps: p.steps ?? 25, guidance: p.guidance ?? 7.5,
+          seed, initImagePath, strength: p.strength ?? 0.6, outputPath: `tmp/${t.id}-${i}.png`,
+        });
+        out.push(
+          await assets.fromAppFile(r.path, {
+            name: `${p.prompt.slice(0, 40) || 'image'}.png`, chatId: ctx.chatId, messageId: ctx.messageId, taskId: t.id,
+            metadata: { prompt: p.prompt, negativePrompt: p.negativePrompt, seed: r.seed, steps: p.steps ?? 25, guidance: p.guidance ?? 7.5, model: m.name, source: 'offline', width: r.width, height: r.height },
+          }, true),
+        );
+      }
+      return out;
+    } finally {
+      (await off).remove();
+    }
   },
 
   async runOnline(t: GenerationTask, signal: AbortSignal, ctx: GenContext): Promise<Asset[]> {

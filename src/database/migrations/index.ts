@@ -106,4 +106,17 @@ export const MIGRATIONS: Migration[] = [
         decision TEXT NOT NULL, ok INTEGER, summary TEXT, created_at INTEGER NOT NULL)`,
     ],
   },
+  {
+    version: 2,
+    name: 'generation model files',
+    sql: [
+      // Single .gguf / .safetensors files. A model (row in "models") is a set of them; one file can serve several sets.
+      `CREATE TABLE model_files (
+        id TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT,
+        role TEXT NOT NULL, kind TEXT NOT NULL, info_json TEXT NOT NULL DEFAULT '{}', license TEXT, source_url TEXT, created_at INTEGER NOT NULL)`,
+      `CREATE TABLE model_components (
+        model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE, role TEXT NOT NULL,
+        file_id TEXT NOT NULL REFERENCES model_files(id) ON DELETE CASCADE, PRIMARY KEY(model_id, role))`,
+    ],
+  },
 ];

@@ -2,6 +2,7 @@ import type { Capability, Category, Compatibility, EffortLevel, ModelRef } from 
 import type { EffortSupport, ProviderConfig } from '@/providers/types';
 import { providers } from '../provider-manager';
 import { localModels, type LocalModel } from '../local-models';
+import { localImageOptions, localVideoOptions } from '../local-models/options';
 import { useResources } from '../resources';
 import { settingsNow, useApp } from '@/state/app';
 import { modelKey, type AppSettings } from '../settings';
@@ -34,21 +35,29 @@ const LOCAL_CAPS: Record<Category, Capability[]> = {
   video: ['textToVideo', 'imageToVideo'],
 };
 
+/** Text → 3D works through an on-device image model, so a picture-to-3D model offers both. */
+function setCaps(m: LocalModel): Capability[] {
+  if (m.category === 'threeD') return ['imageTo3D', 'textTo3D'];
+  if (m.category === 'video') return localVideoOptions(m).modes.map((x) => (x === 'image' ? 'imageToVideo' : 'textToVideo'));
+  return localImageOptions(m).modes.includes('image') ? ['image', 'imageToImage'] : ['image'];
+}
+
 function localOption(m: LocalModel, category: Category): ModelOption {
   const loaded = useResources.getState().loaded.some((l) => l.modelId === m.id);
-  const caps = [...LOCAL_CAPS[category]];
-  if (category === 'image' && !(m.info as { supportsImageToImage?: boolean }).supportsImageToImage) caps.splice(caps.indexOf('imageToImage'), 1);
+  const set = m.format === 'gguf-gen';
+  const caps = set ? setCaps(m) : [...LOCAL_CAPS[category]];
+  if (!set && category === 'image' && !(m.info as { supportsImageToImage?: boolean }).supportsImageToImage) caps.splice(caps.indexOf('imageToImage'), 1);
   if (category === 'chat' && /qwen3|deepseek|gpt-oss|phi-4-mini-reasoning/i.test(String(m.info.architecture ?? '') + m.name)) caps.push('reasoning');
   return {
     ref: { source: 'offline', providerId: 'local', modelId: m.id },
     source: 'offline',
     providerName: 'On device',
-    providerKind: category === 'chat' ? 'llama' : category === 'image' ? 'coreml' : 'package',
+    providerKind: category === 'chat' ? 'llama' : set ? 'gguf' : category === 'image' ? 'coreml' : 'package',
     modelName: m.name,
     capabilities: caps,
     compatibility: m.compatibility,
-    status: m.compatibility.status === 'unsupported' ? 'unavailable' : loaded || category === 'threeD' || category === 'video' ? 'ready' : 'load',
-    statusText: m.compatibility.status === 'unsupported' ? m.compatibility.reasons[0] : loaded ? 'Loaded' : 'Not loaded',
+    status: m.compatibility.status === 'unsupported' ? 'unavailable' : loaded || set || category === 'threeD' || category === 'video' ? 'ready' : 'load',
+    statusText: m.compatibility.status === 'unsupported' ? m.compatibility.reasons[0] : loaded ? 'Loaded' : set ? 'Loads when used' : 'Not loaded',
     contextLength: category === 'chat' ? m.config.contextLength : undefined,
     ramBytes: m.compatibility.estimatedRamBytes,
     paid: false,
