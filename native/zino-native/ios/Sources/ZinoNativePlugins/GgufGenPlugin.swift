@@ -234,7 +234,7 @@ public class ZinoGgufGenPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
         let status: zg_status = initPixels.withUnsafeBufferPointer { px in
-            if !px.isEmpty { r.init = zg_image(rgb: px.baseAddress, width: r.width, height: r.height) }
+            if !px.isEmpty { r.`init` = zg_image(rgb: px.baseAddress, width: r.width, height: r.height) }
             return video ? zg_make_video(engine, &r, Self.onProgress, Self.onFrame, job.pointer)
                          : zg_make_image(engine, &r, Self.onProgress, Self.onFrame, job.pointer)
         }
